@@ -1,20 +1,29 @@
 // The tool registry: one source of truth for the hub, rail, and headers.
+// Hand-written bespoke tools live here; engine-driven tools come from the
+// spec files via specs-index so adding a spec family needs no edit here.
+import { SPECS } from './specs-index';
+import type { Spec } from './spec';
+
+export type Family = 'ip' | 'fin' | 'health' | 'math' | 'misc' | 'util';
 
 export interface Tool {
   code: string;
   name: string;
   job: string;
   href: string;
-  family: 'ip' | 'fin' | 'util';
+  family: Family;
 }
 
 export const FAMILIES = [
   { id: 'ip', label: 'IP SPACE' },
   { id: 'fin', label: 'FINANCIAL PLANNING' },
+  { id: 'health', label: 'HEALTH & FITNESS' },
+  { id: 'math', label: 'MATH' },
+  { id: 'misc', label: 'EVERYDAY & MISC' },
   { id: 'util', label: 'UTILITIES' },
 ] as const;
 
-export const TOOLS: Tool[] = [
+const BESPOKE: Tool[] = [
   { code: 'IP-01', name: 'Subnet calculator', job: 'Address + prefix → network, broadcast, host range, mask, wildcard.', href: '/ip/subnet', family: 'ip' },
   { code: 'IP-02', name: 'CIDR planner', job: 'Split a block into subnets, aggregate a list into one covering CIDR.', href: '/ip/planner', family: 'ip' },
   { code: 'IP-03', name: 'Address converter', job: 'IPv4 and IPv6 ↔ decimal, hex, and binary.', href: '/ip/converter', family: 'ip' },
@@ -29,6 +38,18 @@ export const TOOLS: Tool[] = [
   { code: 'UT-03', name: 'Random', job: 'Integers, decimals, and picks from your own list.', href: '/util/random', family: 'util' },
 ];
 
-export function toolsByFamily(family: Tool['family']): Tool[] {
+function engineTools(): Tool[] {
+  return SPECS.map((s: Spec) => ({
+    code: s.code,
+    name: s.name,
+    job: s.job,
+    href: `/c/${s.id}`,
+    family: s.family as Family,
+  }));
+}
+
+export const TOOLS: Tool[] = [...BESPOKE, ...engineTools()];
+
+export function toolsByFamily(family: Family): Tool[] {
   return TOOLS.filter((t) => t.family === family);
 }

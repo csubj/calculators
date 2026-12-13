@@ -1,4 +1,4 @@
-# bench — local-only calculators
+# calculators
 
 A calculator hub in the spirit of calculator.net, with one difference: **your data never leaves the browser.**
 
@@ -18,6 +18,23 @@ Load your own CSV or JSON files, compute against them, and export the results �
 - `FIN-02` Compound interest — balance growth with monthly contributions, year-by-year table
 - `FIN-03` Inflation adjustment — future cost of today's money, or today's value of a future amount
 - `FIN-04` Savings goal — months to a goal, or the monthly contribution a deadline demands
+Plus four engine-driven families — the long tail of the calculator.net catalog, each a data
+spec (`src/lib/specs/*.ts`) rendered by one generic page (`src/pages/c/[id].astro`):
+
+- **Financial planning (engine)** — `FIN-05`…`FIN-69`: mortgage, auto loan, interest, payment,
+  retirement, investment, income tax, salary, sales tax, credit card, debt payoff, student loan,
+  IRR, ROI, APR, lease, depreciation, rent-vs-buy, and more (65 tools).
+- **Health & fitness** — `HEALTH-01`…`HEALTH-28`: BMI, BMR, TDEE, body fat (US Navy), macros,
+  ideal weight, calories burned, one-rep max, heart-rate zones, pace, due date, pregnancy
+  weeks/gain, GFR (CKD-EPI), BSA, BAC (28 tools).
+- **Math** — `MATH-01`…`MATH-42`: expression calculators (own shunting-yard parser, no `eval`),
+  fractions, triangle, volume, standard deviation, percentage, matrix, scientific notation,
+  big-number arithmetic, prime factorization, and more (42 tools).
+- **Everyday & misc** — `MISC-01`…: age, hours, GPA, unit conversion, fuel cost, voltage drop,
+  tip, time zones, base64, Roman numerals, molecular weight, and the rest of the long tail.
+
+Adding a calculator = adding a spec object to the family file; the hub, routes, and export
+machinery pick it up automatically.
 
 **Utilities**
 - `UT-01` Percentage — percent of, is-what-percent, change, increase/decrease
@@ -26,7 +43,7 @@ Load your own CSV or JSON files, compute against them, and export the results �
 
 ## Stack
 
-Astro (static output) + TypeScript. Every page is prerendered; the only JavaScript is the small per-tool script that does the math in your browser. Deployed to GitHub Pages at `/calculators`.
+Astro (static output) + TypeScript. Every page is prerendered; the only JavaScript is the small per-tool script that does the math in your browser. The ~150 catalog tools are spec-driven: fields and pure compute functions live in `src/lib/specs/*.ts`, one generic dynamic page renders each. Deployed to GitHub Pages at `/calculators`.
 
 ## Development
 

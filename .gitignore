@@ -3,4 +3,5 @@ dist/
 .astro/
 .impeccable/
 .DS_Store
-*.log
+*.log.playwright-mcp/
+.worktrees/

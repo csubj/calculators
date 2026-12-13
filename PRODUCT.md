@@ -12,7 +12,7 @@ Astro (static output, deployed to GitHub Pages). User chose this over plain stat
 
 ## Users
 
-Privacy-conscious people who need real calculations done on their own data: network engineers and homelabbers working with IP space, people planning loans, savings, and retirement money, and general users who want everyday tools (percent, date, random). Their situation: they have data in spreadsheets, notes, or their head, and they will not paste or upload it to a website that phones home. Their job: get a correct answer fast, then take the result (or their data in, data out) without a server ever seeing it.
+Privacy-conscious people who need real calculations done on their own data: network engineers and homelabbers working with IP space, people planning loans, savings, retirement, and tax money, runners and lifters tracking pace and macros, students and teachers on math drills, and general users who want everyday tools (age, unit conversion, time zones). Their situation: they have data in spreadsheets, notes, or their head, and they will not paste or upload it to a website that phones home. Their job: get a correct answer fast, then take the result (or their data in, data out) without a server ever seeing it.
 
 ## Product Purpose
 

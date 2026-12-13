@@ -1,0 +1,161 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+import { SPECS } from '../../lib/specs-index';
+
+export function getStaticPaths() {
+  return SPECS.map((spec) => ({ params: { id: spec.id }, props: { spec } }));
+}
+
+const { spec } = Astro.props;
+---
+
+<Base title={`${spec.code} · ${spec.name}`} desc={spec.job}>
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code={spec.code} title={spec.name} sub={spec.job}>
+        <div class="fgrid" style="margin-top: 14px;">
+          {spec.fields.map((f) => (
+            <label class="f" data-showif={f.showIf ? `${f.showIf[0]}=${f.showIf[1]}` : ''}>
+              <span class="lname">{f.label}{f.suffix ? ` — ${f.suffix}` : ''}</span>
+              {f.type === 'select' ? (
+                <select id={`f-${f.id}`}>
+                  {f.options?.map(([val, lab]) => (
+                    <option value={val} selected={String(f.def ?? f.options?.[0]?.[0]) === val}>{lab}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  class="mono"
+                  id={`f-${f.id}`}
+                  type={f.type ?? 'number'}
+                  value={String(f.def ?? '')}
+                  min={f.min}
+                  max={f.max}
+                  step={f.type === 'number' ? (f.step ?? 'any') : undefined}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" id="kv" style="margin-top: 14px;"></dl>
+        <p class="msg" id="msg" role="status"></p>
+        <p class="msg" id="note" hidden></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="copy" type="button">Copy</button>
+          <button class="btn" id="csv" type="button">Export CSV</button>
+        </div>
+      </Panel>
+
+      <Panel class="span" title="Detail" sub="Row-level output, computed locally.">
+        <div class="tbl-wrap" id="detail-wrap" hidden>
+          <table class="tbl">
+            <thead id="detail-head"></thead>
+            <tbody id="detail-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="detail-empty">No row-level detail for this tool — the answer is the key/value panel.</p>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { SPECS } from '../../lib/specs-index';
+  import { toCSV, downloadFile, copyText } from '../../lib/dataio';
+  import type { Result } from '../../lib/spec';
+
+  const seg = location.pathname.split('/').filter((s) => s !== '');
+  const id = seg[seg.length - 1] ?? '';
+  // The dynamic route is generated from SPECS, so the lookup cannot miss in a
+  // built page; fall back to the first spec rather than crashing the bundle.
+  const spec = SPECS.find((s) => s.id === id) ?? SPECS[0];
+
+  const kv = document.querySelector<HTMLElement>('#kv')!;
+  const msg = document.querySelector<HTMLElement>('#msg')!;
+  const note = document.querySelector<HTMLElement>('#note')!;
+  const wrap = document.querySelector<HTMLElement>('#detail-wrap')!;
+  const empty = document.querySelector<HTMLElement>('#detail-empty')!;
+  const head = document.querySelector<HTMLElement>('#detail-head')!;
+  const body = document.querySelector<HTMLElement>('#detail-body')!;
+
+  let last: Result | null = null;
+
+  const values = (): Record<string, string> => {
+    const v: Record<string, string> = {};
+    for (const f of spec.fields) {
+      const el = document.getElementById(`f-${f.id}`) as HTMLInputElement | HTMLSelectElement | null;
+      v[f.id] = el ? el.value : '';
+    }
+    return v;
+  };
+
+  function applyVisibility(v: Record<string, string>) {
+    for (const f of spec.fields) {
+      if (!f.showIf) continue;
+    const labels = document.querySelectorAll(`[data-showif="${f.showIf[0]}=${f.showIf[1]}"]`);
+    for (const label of labels) (label as HTMLElement).hidden = v[f.showIf[0]] !== f.showIf[1];
+    }
+  }
+
+  function render() {
+    const v = values();
+    applyVisibility(v);
+    const res = spec.compute(v);
+    last = res;
+    kv.innerHTML = '';
+    head.innerHTML = '';
+    body.innerHTML = '';
+    note.hidden = true;
+    if (!res) {
+      msg.textContent = 'Invalid input — check the fields above.';
+      msg.className = 'msg err';
+      wrap.hidden = true; empty.hidden = false;
+      return;
+    }
+    if (res.err) {
+      msg.textContent = res.err;
+      msg.className = 'msg err';
+      wrap.hidden = true; empty.hidden = false;
+      return;
+    }
+    msg.textContent = '';
+    msg.className = 'msg';
+    kv.innerHTML = res.rows.map((r) => `<dt>${r.k}</dt><dd class="${r.cls ?? ''}">${r.v}</dd>`).join('');
+    if (res.note) { note.textContent = res.note; note.hidden = false; }
+    if (res.list) {
+      wrap.hidden = false; empty.hidden = true;
+      head.innerHTML = `<tr>${res.list.head.map((h) => `<th>${h}</th>`).join('')}</tr>`;
+      body.innerHTML = res.list.rows.map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('');
+    } else {
+      wrap.hidden = true; empty.hidden = false;
+    }
+  }
+
+  for (const f of spec.fields) {
+    const el = document.getElementById(`f-${f.id}`);
+    el?.addEventListener('input', render);
+    el?.addEventListener('change', render);
+  }
+  render();
+
+  const csvText = (): string => {
+    if (!last) return '';
+    if (last.list) return toCSV(last.list.head, last.list.rows);
+    return toCSV(['measure', 'value'], last.rows.map((r) => [r.k, r.v]));
+  };
+
+  document.querySelector('#copy')?.addEventListener('click', async () => {
+    const btn = document.querySelector<HTMLElement>('#copy')!;
+    const okc = await copyText(csvText() || kv.textContent || '');
+    btn.textContent = okc ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+  document.querySelector('#csv')?.addEventListener('click', () => {
+    const t = csvText();
+    if (t) downloadFile(`${spec.id}.csv`, t, 'text/csv');
+  });
+</script>

@@ -143,8 +143,8 @@ import Panel from '../../components/Panel.astro';
     const res = addDate(base, dir * amountRaw, val('d-unit') as 'days' | 'weeks' | 'months' | 'years');
     const stamp = formatDate(res).replace(/-/g, '');
     const ics = [
-      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//bench//date//EN',
-      'BEGIN:VEVENT', `UID:${Date.now()}@bench`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//calculators//date//EN',
+      'BEGIN:VEVENT', `UID:${Date.now()}@calculators`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
       `DTSTART;VALUE=DATE:${stamp}`, `SUMMARY:${dir < 0 ? 'Subtracted' : 'Added'} ${Math.abs(amountRaw)} ${val('d-unit')}`,
       'END:VEVENT', 'END:VCALENDAR', '',
     ].join('\r\n');

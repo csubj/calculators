@@ -1,6 +1,6 @@
 # DESIGN — The Dark Console
 
-The visual direction chosen for bench: a **graphite instrument console**. Everything reads as a fitted case of precision tools, not a cheerful web app.
+The visual direction chosen for calculators: a **graphite instrument console**. Everything reads as a fitted case of precision tools, not a cheerful web app.
 
 ## Ground & panels
 

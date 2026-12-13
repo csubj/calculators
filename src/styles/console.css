@@ -1,4 +1,4 @@
-/* bench — dark console design system.
+/* calculators — dark console design system.
    Graphite ground, panels one step up, 1px seams instead of shadows.
    Accents are state only: teal = active/valid, amber = caution, red = error/over. */
 /* author display rules must not defeat the hidden attribute */
@@ -371,7 +371,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .kv dd.hl { color: var(--accent); }
 .kv dd.warn { color: var(--warn); }
 .kv dd.err { color: var(--err); }
-
+.fgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
 .tbl-wrap { overflow: auto; max-height: 340px; margin-top: 4px; }
 table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
 .tbl th {
