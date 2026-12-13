@@ -1,6 +1,8 @@
 // Spec-driven calculator engine: one generic page per tool, so the long
 // calculator.net-style catalog lives as data, not as 170 hand-written pages.
 
+import type { ChartSpec } from './chart';
+
 export type FieldType = 'number' | 'select' | 'text' | 'date';
 
 export interface Field {
@@ -25,6 +27,7 @@ export interface Row {
   cls?: 'hl' | 'err' | '';
 }
 
+
 export interface List {
   head: string[];
   rows: (string | number)[][];
@@ -32,11 +35,12 @@ export interface List {
 export interface Result {
   rows: Row[];
   list?: List;
+  /** optional trend chart drawn above the detail table on engine pages */
+  chart?: ChartSpec;
   note?: string;
   /** names the offending input; shown in red instead of rows */
   err?: string;
 }
-
 export interface Spec {
   id: string;
   code: string;

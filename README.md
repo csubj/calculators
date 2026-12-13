@@ -46,6 +46,10 @@ like `53.5–72 kg` re-render as `118–158 lb`. Every engine page also accepts
 CSV/JSON batch import — headers are the field ids, or plain columns in field
 order — computing every row locally into the Detail panel with CSV export.
 
+**Charts**
+
+Where the data has a shape worth seeing — amortization curves, contribution-vs-balance projections, compound growth, activity-factor ladders, the Widmark burn-off — the result arrives with a trend chart as you type. Charts are dependency-free inline SVG (`src/lib/chart.ts`) drawn in the console's own tokens, and they appear only where the data is a series or a real category comparison; scalar tools keep their tables and stay chart-free.
+
 **Utilities**
 - `UT-01` Percentage — percent of, is-what-percent, change, increase/decrease
 - `UT-02` Date calculator — add/subtract spans, duration between dates, .ics export

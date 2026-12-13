@@ -43,6 +43,7 @@ import Panel from '../../components/Panel.astro';
       </Panel>
 
       <Panel class="span" title="Year by year" sub="Contributions vs. what the market adds for you.">
+        <div class="chart-host" id="c-chart" hidden></div>
         <div class="tbl-wrap" id="c-wrap" hidden>
           <table class="tbl">
             <thead>
@@ -60,6 +61,7 @@ import Panel from '../../components/Panel.astro';
 <script>
   import { compoundGrowth, fmtMoney, type CurrencyCode } from '../../lib/fin';
   import { toCSV, downloadFile, copyText } from '../../lib/dataio';
+  import { chartHost } from '../../lib/chart';
 
   const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
   const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
@@ -69,6 +71,8 @@ import Panel from '../../components/Panel.astro';
   const y = $in('c-y'); const i = $in('c-i'); const m = $in('c-m'); const r = $in('c-r');
   const kv = $('c-kv'); const msg = $('c-msg');
   const wrap = $('c-wrap'); const empty = $('c-empty'); const body = $('c-body');
+  const chartEl = $('c-chart');
+  const chart = chartEl ? chartHost(chartEl) : null;
 
   const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
   const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
@@ -86,6 +90,7 @@ import Panel from '../../components/Panel.astro';
       msg.className = 'msg err';
       wrap.hidden = true; empty.hidden = false;
       csvText = ''; jsonText = '';
+      chart?.set(null);
       return;
     }
     msg.textContent = '';
@@ -105,6 +110,14 @@ import Panel from '../../components/Panel.astro';
       <td class="num">${fmtMoney(row.interest, code(), 4)}</td>
       <td class="num">${fmtMoney(row.balance, code(), 4)}</td>
     </tr>`).join('');
+    chart?.set({
+      x: ['0', ...growth.years.map((row) => String(row.year))],
+      series: [
+        { name: 'Contributed', values: [num(i), ...growth.years.map((row) => row.contributed)], kind: 'area', tone: 'secondary' },
+        { name: 'Balance', values: [num(i), ...growth.years.map((row) => row.balance)], kind: 'line', tone: 'primary' },
+      ],
+      aria: 'Balance versus contributions across the projection',
+    });
 
     csvText = toCSV(
       ['year', 'contributed_cumulative', 'interest_this_year', 'balance'],

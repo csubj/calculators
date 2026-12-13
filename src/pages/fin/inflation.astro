@@ -43,6 +43,7 @@ import Panel from '../../components/Panel.astro';
       </Panel>
 
       <Panel class="span" title="Year by year" sub="The same amount re-based each year, computed locally.">
+        <div class="chart-host" id="i-chart" hidden></div>
         <div class="tbl-wrap" id="i-wrap" hidden>
           <table class="tbl">
             <thead><tr><th class="num">Year</th><th class="num">Adjusted amount</th><th class="num">Cumulative inflation</th></tr></thead>
@@ -59,6 +60,7 @@ import Panel from '../../components/Panel.astro';
   import { inflateFuture, deflateToPresent, fmtMoney, type CurrencyCode } from '../../lib/fin';
   import { toCSV, downloadFile, copyText } from '../../lib/dataio';
 
+  import { chartHost } from '../../lib/chart';
   const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
   const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
   const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
@@ -68,6 +70,8 @@ import Panel from '../../components/Panel.astro';
   const kv = $('i-kv'); const msg = $('i-msg');
   const wrap = $('i-wrap'); const empty = $('i-empty'); const body = $('i-body');
 
+  const chartEl = $('i-chart');
+  const chart = chartEl ? chartHost(chartEl) : null;
   const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
   const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
 
@@ -84,6 +88,7 @@ import Panel from '../../components/Panel.astro';
       msg.className = 'msg err';
       wrap.hidden = true; empty.hidden = false;
       csvText = '';
+      chart?.set(null);
       return;
     }
     msg.textContent = '';
@@ -113,6 +118,14 @@ import Panel from '../../components/Panel.astro';
 
     csvText = toCSV(['year', 'adjusted_amount', 'cumulative_inflation_pct'],
       lines.map(([n, adjusted, cum]) => [n, adjusted.toFixed(2), cum.toFixed(2)]));
+    chart?.set({
+      x: lines.map(([n]) => String(n)),
+      series: [
+        { name: toFuture ? 'Adjusted cost' : "Today's value", values: lines.map(([, adjusted]) => adjusted), kind: 'area', tone: 'primary' },
+        { name: toFuture ? 'Unadjusted' : 'Future amount', values: lines.map(() => value), kind: 'line', tone: 'secondary', dashed: true },
+      ],
+      aria: toFuture ? 'Adjusted cost over the years at this inflation rate' : "Today's value of a future amount, year by year",
+    });
   }
 
   for (const el of [v, r, y]) el?.addEventListener('input', run);

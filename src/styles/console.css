@@ -464,6 +464,32 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
 .gauge.over .fill { background: var(--err); }
 .gauge.near .fill { background: var(--warn); }
 
+/* ---------- charts: inline SVG drawn with console tokens ---------- */
+.chart-host { margin: 6px 0 12px; }
+.chart-svg { display: block; max-width: 100%; }
+.chart-tick {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  fill: var(--ink-faint);
+  letter-spacing: 0.04em;
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+.chart-legend .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
 /* ---------- footer ---------- */
 
 .cfoot {

@@ -51,6 +51,11 @@ import Panel from '../../components/Panel.astro';
           <button class="btn" id="g-copy" type="button">Copy</button>
         </div>
       </Panel>
+
+      <Panel class="span" title="Projection" sub="Balance vs. target, month by month.">
+        <div class="chart-host" id="g-chart" hidden></div>
+        <p class="empty" id="g-chart-empty">No projection yet. Set a target and a savings rate to see the path to the goal.</p>
+      </Panel>
     </div>
   </div>
 </Base>
@@ -59,6 +64,7 @@ import Panel from '../../components/Panel.astro';
   import { monthsToGoal, requiredMonthly, fmtMoney, type CurrencyCode } from '../../lib/fin';
   import { addDate, formatDate } from '../../lib/misc';
   import { copyText } from '../../lib/dataio';
+  import { chartHost, type ChartSpec } from '../../lib/chart';
 
   const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
   const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
@@ -71,6 +77,12 @@ import Panel from '../../components/Panel.astro';
   const kv = $('g-kv'); const msg = $('g-msg');
   const progVal = $('g-prog-val'); const progFill = $('g-prog-fill'); const gauge = $('g-gauge');
 
+  const chartEl = $('g-chart'); const chartEmpty = $('g-chart-empty');
+  const chart = chartEl ? chartHost(chartEl) : null;
+  const setChart = (spec: ChartSpec | null): void => {
+    chart?.set(spec);
+    if (chartEmpty) chartEmpty.hidden = spec !== null;
+  };
   const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
   const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
 
@@ -111,6 +123,7 @@ import Panel from '../../components/Panel.astro';
           : 'Target must be positive, and saved amount and monthly savings must not be negative.';
         msg.className = 'msg err';
         text = '';
+        setChart(null);
         return;
       }
       msg.textContent = '';
@@ -124,6 +137,28 @@ import Panel from '../../components/Panel.astro';
       ];
       kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
       text = rows.map(([k, v]) => `${k.replace(/,/g, ';')},${v}`).join('\n');
+      const pathM = res.months ?? 0;
+      if (pathM >= 2) {
+        const mRate = num(rate) / 100 / 12;
+        let bal = st;
+        const gx: string[] = ['0'];
+        const gy: number[] = [st];
+        for (let m = 1; m <= pathM; m++) {
+          bal = bal * (1 + mRate) + num(monthly);
+          gx.push(String(m));
+          gy.push(bal);
+        }
+        setChart({
+          x: gx,
+          series: [
+            { name: 'Balance', values: gy, kind: 'area', tone: 'primary' },
+            { name: 'Target', values: gx.map(() => tgt), kind: 'line', tone: 'secondary', dashed: true },
+          ],
+          aria: `Balance path to the goal in ${pathM} months`,
+        });
+      } else {
+        setChart(null);
+      }
       return;
     }
 
@@ -134,6 +169,7 @@ import Panel from '../../components/Panel.astro';
       msg.textContent = 'Deadline must be at least one month out, and the target positive.';
       msg.className = 'msg err';
       text = '';
+      setChart(null);
       return;
     }
     msg.textContent = '';
@@ -147,6 +183,27 @@ import Panel from '../../components/Panel.astro';
     ];
     kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
     text = rows.map(([k, v]) => `${k.replace(/,/g, ';')},${v}`).join('\n');
+    if (months >= 2 && months <= 2400) {
+      const nRate = num(rate2) / 100 / 12;
+      let nb = st;
+      const nx: string[] = ['0'];
+      const ny: number[] = [st];
+      for (let m = 1; m <= months; m++) {
+        nb = nb * (1 + nRate) + need;
+        nx.push(String(m));
+        ny.push(nb);
+      }
+      setChart({
+        x: nx,
+        series: [
+          { name: 'Balance', values: ny, kind: 'area', tone: 'primary' },
+          { name: 'Target', values: nx.map(() => tgt), kind: 'line', tone: 'secondary', dashed: true },
+        ],
+        aria: `Required savings path versus the target in ${months} months`,
+      });
+    } else {
+      setChart(null);
+    }
   }
 
   for (const el of [target, start, monthly, rate, years, rate2]) el?.addEventListener('input', run);

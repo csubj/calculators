@@ -2,8 +2,9 @@
 // Bespoke pages (FIN-01..04) cover loan/amortization, compound, inflation, goal;
 // everything else lands here as specs. Country-specific tax tools embed a
 // simplified table and say so in a note row.
-import { fmtMoney, loanTotals, compoundGrowth } from '../fin';
+import { fmtMoney, loanTotals, compoundGrowth, amortize } from '../fin';
 import { num, numOr, type Spec, type Field, type Result, type Row } from '../spec';
+import type { ChartSpec } from '../chart';
 
 const CUR: Field = { id: 'cur', label: 'Currency', type: 'select', def: 'USD', options: [['USD', '$ USD'], ['EUR', '€ EUR'], ['GBP', '£ GBP']] };
 const money = (v: Record<string, string>, n: number, sig = 4): string => fmtMoney(n, (v.cur ?? 'USD') as 'USD' | 'EUR' | 'GBP', sig);
@@ -23,6 +24,219 @@ function payoff(bal: number, rPct: number, pmt: number): number | null {
   return n >= 1200 ? null : n;
 }
 
+// ---------- trend charts (drawn on engine pages via chartHost) ----------
+
+/** Amortizing-loan trend: balance drains monthly, interest piles up behind it. */
+function amortChart(loan: number, rPct: number, months: number, extra = 0): ChartSpec | undefined {
+  const s = amortize(loan, rPct, months, extra);
+  if (!s || s.rows.length < 2) return undefined;
+  let acc = 0;
+  const cum = s.rows.map((r) => (acc += r.interest));
+  return {
+    x: s.rows.map((r) => String(r.n)),
+    series: [
+      { name: 'Balance', values: s.rows.map((r) => r.balance), kind: 'area', tone: 'primary' },
+      { name: 'Interest paid (cum.)', values: cum, kind: 'line', tone: 'secondary' },
+    ],
+  };
+}
+
+/** Fixed-payment payoff trend: balance drains to zero, interest climbs. */
+function payoffChart(bal: number, rPct: number, pmt: number): ChartSpec | undefined {
+  const i = rPct / 1200;
+  if (!(bal > 0) || !Number.isFinite(pmt) || pmt <= bal * i) return undefined;
+  const bals: number[] = [bal];
+  const inters: number[] = [0];
+  let b = bal;
+  let acc = 0;
+  let n = 0;
+  while (n < 1200 && b > 0.005) {
+    const interest = b * i;
+    b = b * (1 + i) - pmt;
+    n += 1;
+    acc += interest;
+    bals.push(Math.max(b, 0));
+    inters.push(acc);
+  }
+  if (n < 2) return undefined;
+  return {
+    x: bals.map((_, k) => String(k)),
+    series: [
+      { name: 'Balance', values: bals, kind: 'area', tone: 'primary' },
+      { name: 'Interest paid (cum.)', values: inters, kind: 'line', tone: 'secondary' },
+    ],
+  };
+}
+
+/** Contribution-vs-growth trend, yearly: what you put in vs. what it becomes. */
+function growthChart(initial: number, monthly: number, rPct: number, years: number): ChartSpec | undefined {
+  const g = compoundGrowth(initial, monthly, rPct, years);
+  if (!g || g.years.length < 1) return undefined;
+  return {
+    x: ['0', ...g.years.map((r) => String(r.year))],
+    series: [
+      { name: 'Contributed', values: [initial, ...g.years.map((r) => r.contributed)], kind: 'area', tone: 'secondary' },
+      { name: 'Balance', values: [initial, ...g.years.map((r) => r.balance)], kind: 'line', tone: 'primary' },
+    ],
+  };
+}
+
+/** Payout-phase trend: a corpus drained at a fixed monthly payout, monthly. */
+function payoutChart(corpus: number, rPct: number, months: number): ChartSpec | undefined {
+  const i = rPct / 1200;
+  if (!(corpus > 0) || months < 2 || months > 2400) return undefined;
+  const pmt = i === 0 ? corpus / months : (corpus * i * Math.pow(1 + i, months)) / (Math.pow(1 + i, months) - 1);
+  let b = corpus;
+  let acc = 0;
+  const bals: number[] = [corpus];
+  const wds: number[] = [0];
+  for (let m = 1; m <= months; m++) {
+    b = b * (1 + i) - pmt;
+    acc += pmt;
+    bals.push(Math.max(b, 0));
+    wds.push(acc);
+  }
+  return {
+    x: bals.map((_, k) => String(k)),
+    series: [
+      { name: 'Corpus', values: bals, kind: 'area', tone: 'primary' },
+      { name: 'Payouts taken (cum.)', values: wds, kind: 'line', tone: 'secondary' },
+    ],
+  };
+}
+
+/** Compound growth curve of a lump sum, sampled across the horizon. */
+function lumpGrowthChart(p: number, rPct: number, y: number, c: number): ChartSpec | undefined {
+  if (!(p > 0) || !(y >= 1) || !(c >= 1)) return undefined;
+  const r = rPct / 100;
+  const steps = Math.min(241, Math.max(2, Math.round(y) + 1));
+  const xs: string[] = [];
+  const ys: number[] = [];
+  for (let k = 0; k < steps; k++) {
+    const t = (k * y) / (steps - 1);
+    xs.push(String(Math.round(t)));
+    ys.push(p * (1 + r / c) ** (c * t));
+  }
+  return { x: xs, series: [{ name: 'Balance', values: ys, kind: 'area', tone: 'primary' }] };
+}
+
+/** Book-value line with an annual depreciation bar behind it, year by year. */
+function depreciationChart(cost: number, sal: number, n: number, method: string): ChartSpec | undefined {
+  if (!(cost > 0) || n < 2) return undefined;
+  const xs: string[] = [];
+  const dep: number[] = [];
+  const book: number[] = [];
+  if (method === 'db') {
+    const rate = 2 / n;
+    let b = cost;
+    for (let k = 1; k <= n; k++) {
+      const d = Math.min(b * rate, b - sal);
+      b -= d;
+      xs.push(String(k));
+      dep.push(d);
+      book.push(b);
+    }
+  } else {
+    const d = (cost - sal) / n;
+    for (let k = 1; k <= n; k++) {
+      xs.push(String(k));
+      dep.push(d);
+      book.push(cost - d * k);
+    }
+  }
+  return {
+    x: xs,
+    series: [
+      { name: 'Book value', values: book, kind: 'line', tone: 'primary' },
+      { name: 'Depreciation', values: dep, kind: 'bar', tone: 'secondary' },
+    ],
+  };
+}
+
+/** Cumulative net cash flow marching through zero: payback in one curve. */
+function paybackChart(inv: number, cf: number): ChartSpec | undefined {
+  if (!(inv > 0) || !(cf > 0)) return undefined;
+  const years = Math.min(200, Math.ceil(inv / cf) + 1);
+  if (years < 2) return undefined;
+  const xs: string[] = [];
+  const ys: number[] = [];
+  for (let k = 0; k <= years; k++) {
+    xs.push(String(k));
+    ys.push(-inv + cf * k);
+  }
+  return {
+    x: xs,
+    series: [{ name: 'Cumulative net cash', values: ys, kind: 'line', tone: 'primary' }],
+    aria: `Cumulative net cash flow crossing zero at about ${(inv / cf).toFixed(1)} years`,
+  };
+}
+
+/** Simple-vs-compound growth over the same horizon; the chosen mode reads bright. */
+function interestChart(p: number, rPct: number, y: number, c: number, mode: string): ChartSpec | undefined {
+  if (!(p > 0) || !(y > 0) || !Number.isFinite(rPct) || !(c >= 1)) return undefined;
+  const r = rPct / 100;
+  const steps = Math.min(241, Math.max(2, Math.round(y) + 1));
+  const xs: string[] = [];
+  const simple: number[] = [];
+  const compound: number[] = [];
+  for (let k = 0; k < steps; k++) {
+    const t = (k * y) / (steps - 1);
+    xs.push(y >= 1 ? String(Math.round(t)) : t.toFixed(2));
+    simple.push(p * (1 + r * t));
+    compound.push(p * (1 + r / c) ** (c * t));
+  }
+  const simpleSeries = { name: 'Simple', values: simple, kind: 'line' as const, tone: mode === 'simple' ? ('primary' as const) : ('secondary' as const), dashed: mode !== 'simple' };
+  const compoundSeries = { name: 'Compound', values: compound, kind: 'line' as const, tone: mode === 'compound' ? ('primary' as const) : ('secondary' as const), dashed: mode !== 'compound' };
+  return { x: xs, series: [simpleSeries, compoundSeries] };
+}
+
+/** Two-balance comparison (old plan vs new), month by month. */
+function compareAmortChart(a: { name: string; loan: number; rPct: number; months: number }, b: { name: string; loan: number; rPct: number; months: number }): ChartSpec | undefined {
+  const sa = amortize(a.loan, a.rPct, a.months);
+  const sb = amortize(b.loan, b.rPct, b.months);
+  if (!sa || !sb) return undefined;
+  const n = Math.max(sa.rows[sa.rows.length - 1].n, sb.rows[sb.rows.length - 1].n);
+  if (n < 2) return undefined;
+  const mapOf = (rows: { n: number; balance: number }[]): number[] => {
+    const arr = new Array<number>(n).fill(0);
+    let i = 0;
+    for (let m = 1; m <= n; m++) {
+      const row = rows[i];
+      if (row && row.n === m) { arr[m - 1] = row.balance; i += 1; }
+      else arr[m - 1] = 0; // paid off — flat at zero
+    }
+    return arr;
+  };
+  return {
+    x: Array.from({ length: n }, (_, k) => String(k + 1)),
+    series: [
+      { name: a.name, values: mapOf(sa.rows), kind: 'line', tone: 'secondary', dashed: true },
+      { name: b.name, values: mapOf(sb.rows), kind: 'area', tone: 'primary' },
+    ],
+  };
+}
+
+/** Accumulate then deplete: the whole retirement corpus curve, yearly. */
+function retirementChart(now: number, mo: number, yrs: number, ra: number, rd: number, ry: number, corpus: number, w: number): ChartSpec | undefined {
+  const accM = Math.round(yrs * 12);
+  const decM = Math.round(ry * 12);
+  if (accM + decM < 2 || !(corpus > 0)) return undefined;
+  const i = rd / 1200;
+  let bal = now;
+  const xs: string[] = [];
+  const ys: number[] = [];
+  const push = (m: number): void => {
+    xs.push(String(Math.round(m / 12) - yrs));
+    ys.push(Math.max(bal, 0));
+  };
+  push(0);
+  for (let m = 1; m <= accM + decM; m++) {
+    if (m <= accM) bal = bal * (1 + ra / 1200) + mo;
+    else bal = bal * (1 + i) - w;
+    if (m % 12 === 0 || m === accM + decM) push(m);
+  }
+  return { x: xs, series: [{ name: 'Corpus', values: ys, kind: 'area', tone: 'primary' }], aria: `Retirement corpus from today through ${ry} years of withdrawals` };
+}
 // 2025 US federal brackets: [upper bound, marginal rate]
 const BR_SINGLE: [number, number][] = [[11925, 0.1], [48475, 0.12], [103350, 0.22], [197300, 0.24], [250525, 0.32], [626350, 0.35], [Infinity, 0.37]];
 const BR_MARRIED: [number, number][] = [[23850, 0.1], [96950, 0.12], [206700, 0.22], [394600, 0.24], [501050, 0.32], [751600, 0.35], [Infinity, 0.37]];
@@ -61,6 +275,7 @@ export const SPECS: Spec[] = [
           { k: 'Taxes + insurance', v: money(v, (numOr(v, 'tax', 0) + numOr(v, 'ins', 0)) / 12) },
           { k: 'Total monthly', v: money(v, monthly), cls: 'hl' },
         ],
+        chart: amortChart(loan, num(v, 'rate'), Math.round(num(v, 'years') * 12)),
         note: 'PMI and HOA not included.',
       };
     },
@@ -74,7 +289,7 @@ export const SPECS: Spec[] = [
       const t = pay(loan, num(v, 'rate'), Math.round(num(v, 'years') * 12));
       if (!Number.isFinite(loan) || loan <= 0 || t === null) return { rows: [], err: 'Price minus down and trade-in must be positive.' };
       const tot = loanTotals(loan, num(v, 'rate'), Math.round(num(v, 'years') * 12))!;
-      return { rows: [{ k: 'Amount financed', v: money(v, loan) }, { k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, tot.totalInterest) }, { k: 'Total paid', v: money(v, tot.totalPaid) }] };
+      return { rows: [{ k: 'Amount financed', v: money(v, loan) }, { k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, tot.totalInterest) }, { k: 'Total paid', v: money(v, tot.totalPaid) }], chart: amortChart(loan, num(v, 'rate'), Math.round(num(v, 'years') * 12)) };
     },
   },
   {
@@ -87,9 +302,9 @@ export const SPECS: Spec[] = [
       if (v.mode === 'compound') {
         const c = Math.max(1, Math.round(numOr(v, 'c', 12)));
         const total = p * Math.pow(1 + r / c, c * y);
-        return { rows: [{ k: 'Interest', v: money(v, total - p), cls: 'hl' }, { k: 'Total', v: money(v, total) }, { k: 'Compounding', v: `${c}/yr` }] };
+        return { rows: [{ k: 'Interest', v: money(v, total - p), cls: 'hl' }, { k: 'Total', v: money(v, total) }, { k: 'Compounding', v: `${c}/yr` }], chart: interestChart(p, num(v, 'r'), y, c, 'compound') };
       }
-      return { rows: [{ k: 'Interest', v: money(v, p * r * y), cls: 'hl' }, { k: 'Total', v: money(v, p * (1 + r * y)) }] };
+      return { rows: [{ k: 'Interest', v: money(v, p * r * y), cls: 'hl' }, { k: 'Total', v: money(v, p * (1 + r * y)) }], chart: interestChart(p, num(v, 'r'), y, 12, 'simple') };
     },
   },
   {
@@ -111,7 +326,7 @@ export const SPECS: Spec[] = [
       const n = Math.round(num(v, 'ry') * 12); const i = num(v, 'rd') / 1200;
       if (!Number.isFinite(corpus) || corpus < 0 || n < 1) return { rows: [], err: 'Check the savings, term, and return fields.' };
       const monthly = i === 0 ? corpus / n : (corpus * i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
-      return { rows: [{ k: 'Corpus at retirement', v: money(v, corpus), cls: 'hl' }, { k: 'Monthly income', v: money(v, monthly), cls: 'hl' }, { k: 'Withdrawal phase', v: `${num(v, 'ry')} years` }] };
+      return { rows: [{ k: 'Corpus at retirement', v: money(v, corpus), cls: 'hl' }, { k: 'Monthly income', v: money(v, monthly), cls: 'hl' }, { k: 'Withdrawal phase', v: `${num(v, 'ry')} years` }], chart: retirementChart(numOr(v, 'now', 0), numOr(v, 'mo', 0), num(v, 'yrs'), num(v, 'ra'), num(v, 'rd'), num(v, 'ry'), corpus, monthly) };
     },
   },
   {
@@ -121,7 +336,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const g = compoundGrowth(numOr(v, 'i', 0), numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y')));
       if (!g) return { rows: [], err: 'Years must be 0–200 and amounts non-negative.' };
-      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }, { k: 'Growth', v: money(v, g.interest) }] };
+      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }, { k: 'Growth', v: money(v, g.interest) }], chart: growthChart(numOr(v, 'i', 0), numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y'))) };
     },
   },
   {
@@ -281,7 +496,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const g = compoundGrowth(0, numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y')));
       if (!g) return { rows: [], err: 'Years must be 0–200.' };
-      return { rows: [{ k: 'Corpus', v: money(v, g.final), cls: 'hl' }, { k: 'Deposited', v: money(v, g.contributed) }] };
+      return { rows: [{ k: 'Corpus', v: money(v, g.final), cls: 'hl' }, { k: 'Deposited', v: money(v, g.contributed) }], chart: growthChart(0, numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y'))) };
     },
   },
   {
@@ -292,7 +507,7 @@ export const SPECS: Spec[] = [
       const c = num(v, 'c'); const n = Math.round(num(v, 'y') * 12); const i = num(v, 'r') / 1200;
       if (!(c > 0) || n < 1) return { rows: [], err: 'Corpus positive, payout years at least a month.' };
       const p = i === 0 ? c / n : (c * i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1);
-      return { rows: [{ k: 'Monthly payout', v: money(v, p), cls: 'hl' }, { k: 'Total paid out', v: money(v, p * n) }] };
+      return { rows: [{ k: 'Monthly payout', v: money(v, p), cls: 'hl' }, { k: 'Total paid out', v: money(v, p * n) }], chart: payoutChart(c, num(v, 'r'), n) };
     },
   },
   {
@@ -302,7 +517,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const n = payoff(num(v, 'bal'), num(v, 'r'), num(v, 'pmt'));
       if (n === null) return { rows: [], err: 'Payment must beat the monthly interest or the balance never clears.' };
-      return { rows: [{ k: 'Payoff time', v: `${n} months (~${(n / 12).toFixed(1)} yrs)`, cls: 'hl' }] };
+      return { rows: [{ k: 'Payoff time', v: `${n} months (~${(n / 12).toFixed(1)} yrs)`, cls: 'hl' }], chart: payoffChart(num(v, 'bal'), num(v, 'r'), num(v, 'pmt')) };
     },
   },
   {
@@ -312,7 +527,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const n = payoff(num(v, 'bal'), num(v, 'r'), num(v, 'pmt'));
       if (n === null) return { rows: [], err: 'Payment must beat the monthly interest or the balance never clears.' };
-      return { rows: [{ k: 'Months', v: String(n), cls: 'hl' }, { k: 'Interest paid', v: money(v, num(v, 'pmt') * n - num(v, 'bal')) }] };
+      return { rows: [{ k: 'Months', v: String(n), cls: 'hl' }, { k: 'Interest paid', v: money(v, num(v, 'pmt') * n - num(v, 'bal')) }], chart: payoffChart(num(v, 'bal'), num(v, 'r'), num(v, 'pmt')) };
     },
   },
   {
@@ -322,7 +537,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const n = payoff(num(v, 'bal'), num(v, 'r'), num(v, 'pmt'));
       if (n === null) return { rows: [], err: 'Payment must exceed the monthly interest.' };
-      return { rows: [{ k: 'Months to clear', v: String(n), cls: 'hl' }, { k: 'Total interest', v: money(v, num(v, 'pmt') * n - num(v, 'bal')) }] };
+      return { rows: [{ k: 'Months to clear', v: String(n), cls: 'hl' }, { k: 'Total interest', v: money(v, num(v, 'pmt') * n - num(v, 'bal')) }], chart: payoffChart(num(v, 'bal'), num(v, 'r'), num(v, 'pmt')) };
     },
   },
   {
@@ -343,7 +558,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const n = payoff(num(v, 'bal'), num(v, 'r'), num(v, 'pmt'));
       if (n === null) return { rows: [], err: 'Payment must exceed the monthly interest.' };
-      return { rows: [{ k: 'Months', v: String(n), cls: 'hl' }] };
+      return { rows: [{ k: 'Months', v: String(n), cls: 'hl' }], chart: payoffChart(num(v, 'bal'), num(v, 'r'), num(v, 'pmt')) };
     },
   },
   {
@@ -353,7 +568,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const t = pay(num(v, 'bal'), num(v, 'r'), Math.round(num(v, 'y') * 12));
       if (t === null) return { rows: [], err: 'Balance must be positive and term at least a month.' };
-      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total repaid', v: money(v, t * Math.round(num(v, 'y') * 12)) }] };
+      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total repaid', v: money(v, t * Math.round(num(v, 'y') * 12)) }], chart: amortChart(num(v, 'bal'), num(v, 'r'), Math.round(num(v, 'y') * 12)) };
     },
   },
   {
@@ -365,7 +580,7 @@ export const SPECS: Spec[] = [
       if (!(c >= 0) || n < 0) return { rows: [], err: 'Cost non-negative, years non-negative.' };
       const years = [0, 1, 2, 3].map((k) => c * Math.pow(g, n + k));
       const total = years.reduce((s, x) => s + x, 0);
-      return { rows: [{ k: 'Cost at start', v: money(v, years[0]), cls: 'hl' }, { k: 'Four-year total', v: money(v, total), cls: 'hl' }], list: { head: ['Year', 'Cost'], rows: years.map((x, i) => [`+${i}`, x.toFixed(0)]) } };
+      return { rows: [{ k: 'Cost at start', v: money(v, years[0]), cls: 'hl' }, { k: 'Four-year total', v: money(v, total), cls: 'hl' }], list: { head: ['Year', 'Cost'], rows: years.map((x, i) => [`+${i}`, x.toFixed(0)]) }, chart: { x: years.map((_, i) => `Y+${i}`), series: [{ name: 'Yearly cost', values: years, kind: 'bar', tone: 'primary' }], aria: 'Projected yearly college cost, four years' } };
     },
   },
   {
@@ -386,7 +601,7 @@ export const SPECS: Spec[] = [
       const d = num(v, 'dep'); const r = num(v, 'r') / 100; const y = num(v, 'y'); const c = Math.max(1, Math.round(numOr(v, 'c', 12)));
       if (!(d > 0) || !(y >= 0)) return { rows: [], err: 'Deposit positive, years non-negative.' };
       const total = d * Math.pow(1 + r / c, c * y);
-      return { rows: [{ k: 'Maturity value', v: money(v, total), cls: 'hl' }, { k: 'Interest', v: money(v, total - d) }] };
+      return { rows: [{ k: 'Maturity value', v: money(v, total), cls: 'hl' }, { k: 'Interest', v: money(v, total - d) }], chart: lumpGrowthChart(d, num(v, 'r'), y, c) };
     },
   },
   {
@@ -407,7 +622,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const g = compoundGrowth(numOr(v, 'i', 0), numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y')));
       if (!g) return { rows: [], err: 'Years must be 0–200.' };
-      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Invested', v: money(v, g.contributed) }, { k: 'Growth', v: money(v, g.interest) }] };
+      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Invested', v: money(v, g.contributed) }, { k: 'Growth', v: money(v, g.interest) }], chart: growthChart(numOr(v, 'i', 0), numOr(v, 'mo', 0), num(v, 'r'), Math.round(num(v, 'y'))) };
     },
   },
   {
@@ -417,7 +632,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const g = compoundGrowth(0, numOr(v, 'mo', 0) / 12, num(v, 'r'), Math.round(num(v, 'y')));
       if (!g) return { rows: [], err: 'Years must be 0–200.' };
-      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }], note: '2025 limit $7,000 ($8,000 if 50+). Tax-free at 59½.' };
+      return { rows: [{ k: 'Final value', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }], chart: growthChart(0, numOr(v, 'mo', 0) / 12, num(v, 'r'), Math.round(num(v, 'y'))), note: '2025 limit $7,000 ($8,000 if 50+). Tax-free at 59½.' };
     },
   },
   {
@@ -427,7 +642,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const g = compoundGrowth(0, numOr(v, 'mo', 0) / 12, num(v, 'r'), Math.round(num(v, 'y')));
       if (!g) return { rows: [], err: 'Years must be 0–200.' };
-      return { rows: [{ k: 'Final value (pre-tax)', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }], note: '2025 limit $7,000 ($8,000 if 50+). Taxes on withdrawal.' };
+      return { rows: [{ k: 'Final value (pre-tax)', v: money(v, g.final), cls: 'hl' }, { k: 'Contributed', v: money(v, g.contributed) }], chart: growthChart(0, numOr(v, 'mo', 0) / 12, num(v, 'r'), Math.round(num(v, 'y'))), note: '2025 limit $7,000 ($8,000 if 50+). Taxes on withdrawal.' };
     },
   },
   {
@@ -489,7 +704,7 @@ export const SPECS: Spec[] = [
         const d = (cost - sal) / n;
         for (let k = 1; k <= n; k++) rows.push([k, d.toFixed(0), (cost - d * k).toFixed(0)]);
       }
-      return { rows: [{ k: 'Method', v: v.method === 'db' ? 'Double declining' : 'Straight line' }], list: { head: ['Year', 'Depreciation', 'Book value'], rows } };
+      return { rows: [{ k: 'Method', v: v.method === 'db' ? 'Double declining' : 'Straight line' }], list: { head: ['Year', 'Depreciation', 'Book value'], rows }, chart: depreciationChart(cost, sal, n, v.method ?? 'sl') };
     },
   },
   {
@@ -540,7 +755,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const t = pay(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12));
       if (t === null) return { rows: [], err: 'Amount positive, term at least a month.' };
-      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }] };
+      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }], chart: amortChart(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12)) };
     },
   },
   {
@@ -550,7 +765,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const t = pay(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12));
       if (t === null) return { rows: [], err: 'Amount positive, term at least a month.' };
-      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }] };
+      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }], chart: amortChart(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12)) };
     },
   },
   {
@@ -560,7 +775,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const t = pay(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12));
       if (t === null) return { rows: [], err: 'Amount positive, term at least a month.' };
-      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }] };
+      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'p')) }], chart: amortChart(num(v, 'p'), num(v, 'r'), Math.round(num(v, 'y') * 12)) };
     },
   },
   {
@@ -615,7 +830,7 @@ export const SPECS: Spec[] = [
       const old = pay(b, num(v, 'oldr'), Math.round(num(v, 'oldy') * 12));
       const nw = pay(b, num(v, 'newr'), Math.round(num(v, 'newy') * 12));
       if (old === null || nw === null) return { rows: [], err: 'Balance positive, both terms at least a month.' };
-      return { rows: [{ k: 'Current payment', v: money(v, old) }, { k: 'New payment', v: money(v, nw), cls: 'hl' }, { k: 'Monthly savings', v: money(v, old - nw) }] };
+      return { rows: [{ k: 'Current payment', v: money(v, old) }, { k: 'New payment', v: money(v, nw), cls: 'hl' }, { k: 'Monthly savings', v: money(v, old - nw) }], chart: compareAmortChart({ name: 'Current terms', loan: b, rPct: num(v, 'oldr'), months: Math.round(num(v, 'oldy') * 12) }, { name: 'New terms', loan: b, rPct: num(v, 'newr'), months: Math.round(num(v, 'newy') * 12) }) };
     },
   },
   {
@@ -700,7 +915,7 @@ export const SPECS: Spec[] = [
       const t = pay(loan, num(v, 'rate'), Math.round(num(v, 'y') * 12));
       if (t === null || loan <= 0) return { rows: [], err: 'Price minus down must be positive.' };
       const mip = (loan * numOr(v, 'mip', 0.85) / 100) / 12;
-      return { rows: [{ k: 'P&I', v: money(v, t) }, { k: 'MIP / mo', v: money(v, mip) }, { k: 'Total monthly', v: money(v, t + mip), cls: 'hl' }], note: 'Upfront MIP and taxes not included.' };
+      return { rows: [{ k: 'P&I', v: money(v, t) }, { k: 'MIP / mo', v: money(v, mip) }, { k: 'Total monthly', v: money(v, t + mip), cls: 'hl' }], chart: amortChart(loan, num(v, 'rate'), Math.round(num(v, 'y') * 12)), note: 'Upfront MIP and taxes not included.' };
     },
   },
   {
@@ -711,7 +926,7 @@ export const SPECS: Spec[] = [
       const p = num(v, 'price'); const fee = p * (numOr(v, 'fee', 2.15) / 100);
       const t = pay(p + fee, num(v, 'rate'), Math.round(num(v, 'y') * 12));
       if (t === null || p <= 0) return { rows: [], err: 'Price must be positive.' };
-      return { rows: [{ k: 'Funding fee', v: money(v, fee) }, { k: 'Monthly P&I', v: money(v, t), cls: 'hl' }], note: 'No down payment, no MI; first-use fee assumed.' };
+      return { rows: [{ k: 'Funding fee', v: money(v, fee) }, { k: 'Monthly P&I', v: money(v, t), cls: 'hl' }], chart: amortChart(p + fee, num(v, 'rate'), Math.round(num(v, 'y') * 12)), note: 'No down payment, no MI; first-use fee assumed.' };
     },
   },
   {
@@ -721,7 +936,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const t = pay(num(v, 'amt'), num(v, 'rate'), Math.round(num(v, 'y') * 12));
       if (t === null) return { rows: [], err: 'Amount positive, term at least a month.' };
-      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'amt')) }] };
+      return { rows: [{ k: 'Monthly payment', v: money(v, t), cls: 'hl' }, { k: 'Total interest', v: money(v, t * Math.round(num(v, 'y') * 12) - num(v, 'amt')) }], chart: amortChart(num(v, 'amt'), num(v, 'rate'), Math.round(num(v, 'y') * 12)) };
     },
   },
   {
@@ -766,7 +981,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const i = num(v, 'inv'); const c = num(v, 'cf');
       if (!(i > 0) || !(c > 0)) return { rows: [], err: 'Investment and cash flow must be positive.' };
-      return { rows: [{ k: 'Payback', v: `${(i / c).toFixed(1)} years`, cls: 'hl' }] };
+      return { rows: [{ k: 'Payback', v: `${(i / c).toFixed(1)} years`, cls: 'hl' }], chart: paybackChart(i, c) };
     },
   },
   {
@@ -787,7 +1002,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const p = num(v, 'pv'); const r = num(v, 'r') / 100; const y = num(v, 'y');
       if (!(y >= 0)) return { rows: [], err: 'Years non-negative.' };
-      return { rows: [{ k: 'Future value', v: money(v, p * Math.pow(1 + r, y)), cls: 'hl' }] };
+      return { rows: [{ k: 'Future value', v: money(v, p * Math.pow(1 + r, y)), cls: 'hl' }], chart: lumpGrowthChart(p, num(v, 'r'), y, 1) };
     },
   },
   {

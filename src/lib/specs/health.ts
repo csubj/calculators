@@ -3,6 +3,7 @@
 // Widmark, CKD-EPI 2021, Naegele, IOM gain ranges). Not medical advice; every
 // sensitive tool carries a note.
 import { num, numOr, type Spec, type Field, type Result } from '../spec';
+import type { ChartSpec } from '../chart';
 
 const SEX: Field = { id: 'sex', label: 'Sex', type: 'select', def: 'm', options: [['m', 'Male'], ['f', 'Female']] };
 const AGE: Field = { id: 'age', label: 'Age (years)', def: 30 };
@@ -39,6 +40,75 @@ function navyBf(sex: string, h: number, neck: number, waist: number, hip: number
 function fmt(n: number, d = 1): string {
   if (!Number.isFinite(n)) return '—';
   return n.toFixed(d).replace(/\.0+$/, '');
+}
+
+/** Where the chosen activity sits on the sedentary→extra ladder. */
+function tdeeChart(bmr: number): ChartSpec {
+  return {
+    x: ACTIVITY.map(([, label]) => label),
+    series: [{ name: 'kcal/day', values: ACTIVITY.map(([f]) => Math.round(bmr * Number(f))), kind: 'bar', tone: 'primary' }],
+    aria: 'Estimated daily calorie burn by activity level',
+  };
+}
+
+/** The chosen split, drawn as grams per macro. */
+function macroChart(k: number, p: number, c: number, f: number): ChartSpec {
+  return {
+    x: ['Protein', 'Carbs', 'Fat'],
+    series: [{ name: 'Grams', values: [(k * p / 100) / 4, (k * c / 100) / 4, (k * f / 100) / 9], kind: 'bar', tone: 'primary' }],
+    aria: 'Daily gram split across protein, carbs, and fat',
+  };
+}
+
+/** The same weight and hours, spent on each activity. */
+function caloriesChart(w: number, hrs: number): ChartSpec {
+  const met: [string, number][] = [['Walking', 3.5], ['Running', 8.3], ['Cycling', 8], ['Weights', 5], ['Swimming', 6], ['Hiking', 6.5]];
+  return {
+    x: met.map(([label]) => label),
+    series: [{ name: 'kcal', values: met.map(([, m]) => m * w * hrs), kind: 'bar', tone: 'primary' }],
+    aria: 'Calories burned for the same time in each activity',
+  };
+}
+
+/** The weight for a 1–10 rep set at the estimated 1RM. */
+function ormChart(e1rm: number): ChartSpec {
+  const xs: string[] = [];
+  const ys: number[] = [];
+  for (let r = 1; r <= 10; r++) { xs.push(`${r}`); ys.push(e1rm / (1 + r / 30)); }
+  return {
+    x: xs,
+    series: [{ name: 'kg', values: ys, kind: 'bar', tone: 'primary' }],
+    aria: 'Estimated weight for a one to ten rep set',
+  };
+}
+
+/** Riegel-projected finish times for the standard race distances. */
+function paceChart(t: number, d: number): ChartSpec {
+  const races: [number, string][] = [[5, '5K'], [10, '10K'], [21.0975, 'Half'], [42.195, 'Full']];
+  return {
+    x: races.map(([, label]) => label),
+    series: [{ name: 'Minutes', values: races.map(([dd]) => t * (dd / d) ** 1.06), kind: 'bar', tone: 'primary' }],
+    aria: 'Riegel-predicted finish time for the 5K, 10K, half, and full marathon',
+  };
+}
+
+/** The Widmark curve falling to zero: the sober-up-when chart. */
+function bacChart(grams: number, w: number, r: number): ChartSpec {
+  const peak = grams / (w * r);
+  const hours = peak / 0.15;
+  const steps = Math.min(97, Math.max(2, Math.ceil(hours) + 1));
+  const xs: string[] = [];
+  const ys: number[] = [];
+  for (let k = 0; k < steps; k++) {
+    const tt = (k * hours) / (steps - 1);
+    xs.push(tt.toFixed(1));
+    ys.push(Math.max(peak - 0.15 * tt, 0));
+  }
+  return {
+    x: xs,
+    series: [{ name: 'BAC ‰', values: ys, kind: 'line', tone: 'primary' }],
+    aria: `Estimated BAC falling to zero after about ${hours.toFixed(1)} hours`,
+  };
 }
 
 export const SPECS: Spec[] = [
@@ -86,6 +156,7 @@ export const SPECS: Spec[] = [
           { k: 'Lose 0.5 kg/wk', v: `${Math.round(t - 500)} kcal/day` },
           { k: 'Gain slowly', v: `${Math.round(t + 300)} kcal/day` },
         ],
+        chart: tdeeChart(b),
       };
     },
   },
@@ -148,6 +219,7 @@ export const SPECS: Spec[] = [
           { k: 'Carbs', v: `${fmt((k * c / 100) / 4)} g`, cls: 'hl' },
           { k: 'Fat', v: `${fmt((k * f / 100) / 9)} g`, cls: 'hl' },
         ],
+        chart: macroChart(k, p, c, f),
       };
     },
   },
@@ -226,7 +298,7 @@ export const SPECS: Spec[] = [
       const w = num(v, 'w'); const hrs = num(v, 'hrs');
       if (!(w > 0) || !(hrs > 0)) return { rows: [], err: 'Weight and hours must be positive.' };
       const kcal = (met[v.act] ?? 3.5) * w * hrs;
-      return { rows: [{ k: 'Burned', v: `${Math.round(kcal)} kcal`, cls: 'hl' }] };
+      return { rows: [{ k: 'Burned', v: `${Math.round(kcal)} kcal`, cls: 'hl' }], chart: caloriesChart(w, hrs) };
     },
   },
   {
@@ -236,7 +308,7 @@ export const SPECS: Spec[] = [
     compute: (v) => {
       const w = num(v, 'w'); const r = Math.round(num(v, 'reps'));
       if (!(w > 0) || !(r >= 1) || r > 15) return { rows: [], err: 'Weight positive, reps between 1 and 15.' };
-      return { rows: [{ k: 'Estimated 1RM', v: `${fmt(w * (1 + r / 30))} kg`, cls: 'hl' }] };
+      return { rows: [{ k: 'Estimated 1RM', v: `${fmt(w * (1 + r / 30))} kg`, cls: 'hl' }], chart: ormChart(w * (1 + r / 30)) };
     },
   },
   {
@@ -266,6 +338,7 @@ export const SPECS: Spec[] = [
           { k: 'Predicted 5K', v: `${pred(5).toFixed(1)} min` },
           { k: 'Predicted half', v: `${pred(21.0975).toFixed(1)} min` },
         ],
+        chart: paceChart(t, d),
         note: 'Riegel 1.06 extrapolation; short races run faster than predicted.',
       };
     },
@@ -404,7 +477,7 @@ export const SPECS: Spec[] = [
       const r = v.sex === 'f' ? 0.55 : 0.68;
       const grams = d * 14; // a standard drink ≈ 14 g ethanol
       const bac = grams / (w * r) - 0.15 * hrs; // ‰ per Widmark, β = 0.15‰/h
-      return { rows: [{ k: 'Estimated BAC', v: `${Math.max(bac, 0).toFixed(2)}‰`, cls: 'hl' }, { k: 'Rough mg/dL', v: `${Math.round(Math.max(bac, 0) * 100)}` }], note: 'Widmark approximation; only a clock sobers you. Do not drive on an estimate.' };
+      return { rows: [{ k: 'Estimated BAC', v: `${Math.max(bac, 0).toFixed(2)}‰`, cls: 'hl' }, { k: 'Rough mg/dL', v: `${Math.round(Math.max(bac, 0) * 100)}` }], chart: bacChart(grams, w, r), note: 'Widmark approximation; only a clock sobers you. Do not drive on an estimate.' };
     },
   },
 ];

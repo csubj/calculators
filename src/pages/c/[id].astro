@@ -55,7 +55,8 @@ const { spec } = Astro.props;
         </div>
       </Panel>
 
-      <Panel class="span" title="Detail" sub="Row-level output, computed locally.">
+      <Panel class="span" title="Detail" sub="Trend chart and row-level output, computed locally.">
+        <div class="chart-host" id="chart-host" hidden></div>
         <div class="tbl-wrap" id="detail-wrap" hidden>
           <table class="tbl">
             <thead id="detail-head"></thead>
@@ -72,6 +73,7 @@ const { spec } = Astro.props;
   import { SPECS } from '../../lib/specs-index';
   import { toCSV, downloadFile, copyText, wireDataBar, type IngestResult } from '../../lib/dataio';
   import type { Result } from '../../lib/spec';
+  import { chartHost } from '../../lib/chart';
   import {
     getUnitSystem,
     fieldGroup,
@@ -97,6 +99,7 @@ const { spec } = Astro.props;
   const body = document.querySelector<HTMLElement>('#detail-body')!;
   const clearBtn = document.querySelector<HTMLElement>('#clear-data')!;
 
+  const chart = chartHost(document.querySelector<HTMLElement>('#chart-host')!);
   let last: Result | null = null;
 
   // ---------- unit-aware field access ----------
@@ -275,6 +278,7 @@ const { spec } = Astro.props;
     msg.className = 'msg';
     note.hidden = true;
     kv.innerHTML = '';
+    chart.set(null);
     wrap.hidden = false;
     empty.hidden = true;
     head.innerHTML = `<tr>${batchHead.map((h) => `<th>${h}</th>`).join('')}</tr>`;
@@ -298,16 +302,19 @@ const { spec } = Astro.props;
       msg.textContent = 'Invalid input — check the fields above.';
       msg.className = 'msg err';
       wrap.hidden = true; empty.hidden = false;
+      chart.set(null);
       return;
     }
     if (res.err) {
       msg.textContent = res.err;
       msg.className = 'msg err';
       wrap.hidden = true; empty.hidden = false;
+      chart.set(null);
       return;
     }
     msg.textContent = '';
     msg.className = 'msg';
+    chart.set(res.chart ?? null);
     const sys = getUnitSystem();
     kv.innerHTML = res.rows.map((r) => {
       const v = rowDisplay(spec.id, r.k, r.v, sys) ?? r.v;
