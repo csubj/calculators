@@ -16,8 +16,9 @@ export interface Field {
   /** show this field only when [fieldId] === value (client hides otherwise) */
   showIf?: [string, string];
   suffix?: string;
+  /** unit group for the global METRIC/IMPERIAL selector (see src/lib/units.ts) */
+  group?: string;
 }
-
 export interface Row {
   k: string;
   v: string;

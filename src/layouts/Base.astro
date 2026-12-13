@@ -12,18 +12,30 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-units="metric">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title} · calculators</title>
     {desc && <meta name="description" content={desc} />}
     <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+    <script is:inline>
+      // Paint the saved unit system before first frame; keeps the header
+      // honest even with JS deferred. Key must match src/lib/units.ts.
+      try {
+        document.documentElement.dataset.units =
+          localStorage.getItem('calc:units') === 'imperial' ? 'imperial' : 'metric';
+      } catch { /* private mode: CSS default (metric) governs */ }
+    </script>
   </head>
   <body>
     <header class="chead">
       <a class="wordmark" href={base}>calculators<span class="caret" aria-hidden="true"></span></a>
       <a class="home" href={base}>INDEX</a>
+      <span class="units" role="group" aria-label="Unit system">
+        <button class="unit" type="button" data-u="metric" aria-pressed="true">METRIC</button>
+        <button class="unit" type="button" data-u="imperial" aria-pressed="false">IMPERIAL</button>
+      </span>
       <span class="status">
         <span class="dot" aria-hidden="true"></span>
         LOCAL ONLY<span class="long">&nbsp;· NOTHING LEAVES THIS DEVICE</span>
@@ -36,5 +48,22 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
       <span class="guarantee">EVERY CALCULATION RUNS IN YOUR BROWSER — NO NETWORK · NO ACCOUNTS · NO TRACKING</span>
       <a href="https://github.com/csubj/calculators">source on github</a>
     </footer>
+    <script>
+      import { getUnitSystem, setUnitSystem, UNITS_EVENT } from '../lib/units';
+
+      const bar = document.querySelector<HTMLElement>('.units');
+      if (bar) {
+        const buttons = [...bar.querySelectorAll<HTMLButtonElement>('button[data-u]')];
+        const paint = () => {
+          const sys = getUnitSystem();
+          for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.u === sys));
+        };
+        for (const b of buttons) {
+          b.addEventListener('click', () => setUnitSystem(b.dataset.u as 'metric' | 'imperial'));
+        }
+        document.addEventListener(UNITS_EVENT, paint);
+        paint();
+      }
+    </script>
   </body>
 </html>

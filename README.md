@@ -34,7 +34,17 @@ spec (`src/lib/specs/*.ts`) rendered by one generic page (`src/pages/c/[id].astr
   tip, time zones, base64, Roman numerals, molecular weight, and the rest of the long tail.
 
 Adding a calculator = adding a spec object to the family file; the hub, routes, and export
-machinery pick it up automatically.
+machinery pick it up automatically. Unit-aware fields declare a `group`
+(see `src/lib/units.ts`); the rest stay unitless by design.
+
+**Unit system and batch import**
+
+Every page carries a METRIC/IMPERIAL selector in the console header
+(persisted in `localStorage`). Switching it re-labels every unit-aware field
+across the site and carries entered values through the switch; result rows
+like `53.5–72 kg` re-render as `118–158 lb`. Every engine page also accepts
+CSV/JSON batch import — headers are the field ids, or plain columns in field
+order — computing every row locally into the Detail panel with CSV export.
 
 **Utilities**
 - `UT-01` Percentage — percent of, is-what-percent, change, increase/decrease

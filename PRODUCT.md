@@ -41,6 +41,8 @@ Constraints:
 - No server-side processing of any kind; no network calls that carry user data. No analytics or telemetry.
 - Static GitHub Pages deployment: no Node runtime in production, no server-side rendering at request time.
 - Import formats: CSV and JSON. Export formats: CSV and JSON (plus copy-to-clipboard for single values).
+- Import formats: CSV and JSON. Export formats: CSV and JSON (plus copy-to-clipboard for single values).
+- A site-wide METRIC/IMPERIAL unit choice lives in the console header; it governs only unit-aware inputs (health/concrete/pace family), never the stored computation. Batch import works on every engine page.
 - Later additions must keep the same local-only guarantee.
 
 Undecided (do not invent): app name/brand, domain, logo, color/typography direction (to be established in design work), whether URL sharing of calculator state is offered (must never include imported private data by default).

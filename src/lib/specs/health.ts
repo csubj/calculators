@@ -6,8 +6,10 @@ import { num, numOr, type Spec, type Field, type Result } from '../spec';
 
 const SEX: Field = { id: 'sex', label: 'Sex', type: 'select', def: 'm', options: [['m', 'Male'], ['f', 'Female']] };
 const AGE: Field = { id: 'age', label: 'Age (years)', def: 30 };
-const H_CM: Field = { id: 'h', label: 'Height (cm)', def: 170 };
-const W_KG: Field = { id: 'w', label: 'Weight (kg)', def: 70 };
+// Unit groups: the global METRIC/IMPERIAL header selector flips these fields'
+// labels and converts entered values; compute stays canonical (cm, kg, km).
+const H_CM: Field = { id: 'h', label: 'Height (cm)', def: 170, group: 'height' };
+const W_KG: Field = { id: 'w', label: 'Weight (kg)', def: 70, group: 'weight' };
 
 /** Mifflin-St Jeor BMR. */
 function bmrOf(sex: string, age: number, h: number, w: number): number | null {
@@ -251,7 +253,7 @@ export const SPECS: Spec[] = [
   {
     id: 'pace', code: 'HEALTH-18', name: 'Pace calculator', family: 'health',
     job: 'Time and distance to pace, plus a Riegel race prediction.',
-    fields: [{ id: 'dist', label: 'Distance (km)', def: 10 }, { id: 'min', label: 'Minutes', def: 50 }, { id: 'sec', label: 'Seconds', def: 0 }],
+    fields: [{ id: 'dist', label: 'Distance (km)', def: 10, group: 'pace' }, { id: 'min', label: 'Minutes', def: 50 }, { id: 'sec', label: 'Seconds', def: 0 }],
     compute: (v) => {
       const d = num(v, 'dist'); const t = num(v, 'min') + numOr(v, 'sec', 0) / 60;
       if (!(d > 0) || !(t > 0)) return { rows: [], err: 'Distance and time must be positive.' };

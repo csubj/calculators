@@ -327,7 +327,7 @@ export const SPECS: Spec[] = [
     id: 'concrete', code: 'MISC-07', name: 'Concrete calculator', family: 'misc',
     job: 'Slab length, width, and thickness to volume and 20 kg bags.',
     fields: [
-      { id: 'l', label: 'Length (cm)', def: 300 }, { id: 'w', label: 'Width (cm)', def: 200 }, { id: 't', label: 'Thickness (cm)', def: 10 },
+      { id: 'l', label: 'Length (cm)', def: 300, group: 'length' }, { id: 'w', label: 'Width (cm)', def: 200, group: 'length' }, { id: 't', label: 'Thickness (cm)', def: 10, group: 'length' },
     ],
     compute: (v) => {
       const l = num(v, 'l'); const w = num(v, 'w'); const t = num(v, 't');

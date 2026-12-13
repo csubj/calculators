@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Panel from '../../components/Panel.astro';
+import DataBar from '../../components/DataBar.astro';
 import { SPECS } from '../../lib/specs-index';
 
 export function getStaticPaths() {
@@ -17,7 +18,7 @@ const { spec } = Astro.props;
         <div class="fgrid" style="margin-top: 14px;">
           {spec.fields.map((f) => (
             <label class="f" data-showif={f.showIf ? `${f.showIf[0]}=${f.showIf[1]}` : ''}>
-              <span class="lname">{f.label}{f.suffix ? ` — ${f.suffix}` : ''}</span>
+              <span class="lname" data-flabel={f.id}>{f.label}{f.suffix ? ` — ${f.suffix}` : ''}</span>
               {f.type === 'select' ? (
                 <select id={`f-${f.id}`}>
                   {f.options?.map(([val, lab]) => (
@@ -38,8 +39,11 @@ const { spec } = Astro.props;
             </label>
           ))}
         </div>
+        <DataBar
+          id="spec-batch"
+          hint={`Batch: drop a CSV/JSON with ${spec.fields.map((f) => f.id).join(', ')} columns to compute every row.`}
+        />
       </Panel>
-
       <Panel title="Result" sub="Updated as you type.">
         <dl class="kv" id="kv" style="margin-top: 14px;"></dl>
         <p class="msg" id="msg" role="status"></p>
@@ -47,7 +51,7 @@ const { spec } = Astro.props;
         <div class="row" style="margin-top: 14px;">
           <button class="btn" id="copy" type="button">Copy</button>
           <button class="btn" id="csv" type="button">Export CSV</button>
-        </div>
+          <button class="btn btn--err isolate" id="clear-data" type="button" hidden>Clear data</button>
       </Panel>
 
       <Panel class="span" title="Detail" sub="Row-level output, computed locally.">
@@ -57,16 +61,24 @@ const { spec } = Astro.props;
             <tbody id="detail-body"></tbody>
           </table>
         </div>
-        <p class="empty" id="detail-empty">No row-level detail for this tool — the answer is the key/value panel.</p>
-      </Panel>
+        <p class="empty" id="detail-empty">No row-level detail for this tool — load a CSV/JSON file into the inputs panel to compute it row by row.</p>
     </div>
   </div>
 </Base>
 
 <script>
   import { SPECS } from '../../lib/specs-index';
-  import { toCSV, downloadFile, copyText } from '../../lib/dataio';
+  import { toCSV, downloadFile, copyText, wireDataBar, type IngestResult } from '../../lib/dataio';
   import type { Result } from '../../lib/spec';
+  import {
+    getUnitSystem,
+    fieldGroup,
+    labelFor,
+    displayInput,
+    displayOutput,
+    rowDisplay,
+    UNITS_EVENT,
+  } from '../../lib/units';
 
   const seg = location.pathname.split('/').filter((s) => s !== '');
   const id = seg[seg.length - 1] ?? '';
@@ -81,25 +93,195 @@ const { spec } = Astro.props;
   const empty = document.querySelector<HTMLElement>('#detail-empty')!;
   const head = document.querySelector<HTMLElement>('#detail-head')!;
   const body = document.querySelector<HTMLElement>('#detail-body')!;
+  const clearBtn = document.querySelector<HTMLElement>('#clear-data')!;
 
   let last: Result | null = null;
 
+  // ---------- unit-aware field access ----------
+  // compute() is written against canonical units; entered display values
+  // are converted on the way in, row values on the way out.
+
+  const rawValue = (fid: string): string => {
+    const el = document.getElementById(`f-${fid}`) as HTMLInputElement | HTMLSelectElement | null;
+    return el ? el.value : '';
+  };
+
   const values = (): Record<string, string> => {
+    const sys = getUnitSystem();
     const v: Record<string, string> = {};
     for (const f of spec.fields) {
-      const el = document.getElementById(`f-${f.id}`) as HTMLInputElement | HTMLSelectElement | null;
-      v[f.id] = el ? el.value : '';
+      const raw = rawValue(f.id);
+      if (f.showIf && rawValue(f.showIf[0]) !== f.showIf[1]) {
+        v[f.id] = ''; // hidden fields never contribute stale values
+        continue;
+      }
+      v[f.id] = displayInput(spec.id, f, raw, sys) ?? raw;
     }
     return v;
   };
 
+  function updateLabels() {
+    const sys = getUnitSystem();
+    for (const f of spec.fields) {
+      const el = document.querySelector<HTMLElement>(`[data-flabel="${f.id}"]`);
+      if (!el) continue;
+      const label = labelFor(spec.id, f, sys);
+      if (label !== null) el.textContent = `${label}${f.suffix ? ` — ${f.suffix}` : ''}`;
+    }
+  }
+
   function applyVisibility(v: Record<string, string>) {
     for (const f of spec.fields) {
       if (!f.showIf) continue;
-    const labels = document.querySelectorAll(`[data-showif="${f.showIf[0]}=${f.showIf[1]}"]`);
-    for (const label of labels) (label as HTMLElement).hidden = v[f.showIf[0]] !== f.showIf[1];
+      const labels = document.querySelectorAll(`[data-showif="${f.showIf[0]}=${f.showIf[1]}"]`);
+      for (const label of labels) (label as HTMLElement).hidden = v[f.showIf[0]] !== f.showIf[1];
     }
   }
+
+  // ---------- batch (imported rows) ----------
+
+  let batchRows: (string | number)[][] = [];
+  let batchHead: string[] = [];
+  const batchActive = () => batchRows.length > 0;
+
+  function convertRecord(rec: Record<string, string>): Record<string, string> {
+    const sys = getUnitSystem();
+    const v: Record<string, string> = {};
+    for (const f of spec.fields) {
+      let raw = (rec[f.id] ?? '').trim();
+      if (raw === '' && f.def !== undefined) raw = String(f.def);
+      if (f.showIf && v[f.showIf[0]] !== f.showIf[1]) {
+        v[f.id] = '';
+        continue;
+      }
+      if (f.type === 'select') {
+        const opts = f.options ?? [];
+        const byVal = opts.find(([val]) => val === raw);
+        const byLab = byVal ? undefined : opts.find(([, lab]) => lab.toLowerCase() === raw.toLowerCase());
+        const picked = byVal ?? byLab;
+        v[f.id] = picked ? picked[0] : raw;
+      } else {
+        v[f.id] = displayInput(spec.id, f, raw, sys) ?? raw;
+      }
+    }
+    return v;
+  }
+
+  function computeBatch(res: IngestResult) {
+    // Build per-row field records: JSON objects keep their keys; CSV rows
+    // use a header line when one matches a field id/label, else field order.
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const records: Record<string, string>[] = [];
+    if (res.objects) {
+      records.push(...res.objects);
+    } else {
+      const rows = res.rows ?? [];
+      const first = rows[0] ?? [];
+      const hasHeader = spec.fields.some((f) =>
+        first.some((h) => norm(h) === norm(f.id) || norm(h) === norm(f.label)),
+      );
+      const bodyRows = hasHeader ? rows.slice(1) : rows;
+      for (const r of bodyRows) {
+        const rec: Record<string, string> = {};
+        spec.fields.forEach((f, i) => {
+          if (hasHeader) {
+            const idx = first.findIndex((h) => norm(h) === norm(f.id) || norm(h) === norm(f.label));
+            rec[f.id] = idx >= 0 ? (r[idx] ?? '') : '';
+          } else {
+            rec[f.id] = r[i] ?? '';
+          }
+        });
+        records.push(rec);
+      }
+    }
+    const limited = records.slice(0, 500);
+    const sys = getUnitSystem();
+
+    // Precompute display cells for the input columns (unit fields converted
+    // back for display) and the result columns (unit-looking canonical
+    // numbers converted out), so each row computes its conversions once.
+    interface RowParts { inputs: (string | number)[]; keys: string[]; results: (string | number)[]; status: string; }
+    const parts: RowParts[] = limited.map((rec) => {
+      const v = convertRecord(rec);
+      const inputs: (string | number)[] = [];
+      for (const f of spec.fields) {
+        const g = fieldGroup(spec.id, f.id, f.group as never);
+        let disp: string | null = null;
+        if (g && (f.type === undefined || f.type === 'number')) {
+          const n = Number(v[f.id]);
+          if (Number.isFinite(n)) disp = displayOutput(spec.id, f.id, n, sys, f.group as never);
+        }
+        inputs.push(disp ?? (v[f.id] === '' ? '—' : v[f.id]));
+      }
+      const res2 = spec.compute(v);
+      if (!res2) return { inputs, keys: [], results: [], status: 'invalid' };
+      if (res2.err) return { inputs, keys: [], results: [], status: res2.err };
+      const keys: string[] = [];
+      const results: (string | number)[] = [];
+      for (const r of res2.rows) {
+        keys.push(r.k);
+        const fld = spec.fields.find((f) => f.label === r.k);
+        let disp = rowDisplay(spec.id, r.k, r.v, sys);
+        if (disp === null && fld && fieldGroup(spec.id, fld.id, fld.group as never)) {
+          const n = Number(r.v);
+          if (Number.isFinite(n)) disp = displayOutput(spec.id, fld.id, n, sys, fld.group as never);
+        }
+        results.push(disp ?? r.v);
+      }
+      return { inputs, keys, results, status: 'ok' };
+    });
+
+    const seen = new Set<string>();
+    const dedupe = (k: string) => {
+      let key = k;
+      let n = 2;
+      while (seen.has(key)) key = `${k}·${n++}`;
+      seen.add(key);
+      return key;
+    };
+    const headCols: string[] = [];
+    headCols.push(dedupe('row'));
+    for (const f of spec.fields) headCols.push(dedupe(f.id));
+    // Result columns are named after the first row that produced a full
+    // result; rows with fewer keys (errors) simply leave blanks.
+    const firstOk = parts.find((p) => p.status === 'ok');
+    const resW = Math.max(0, ...parts.map((p) => p.results.length));
+    for (let j = 0; j < resW; j++) {
+      const key = firstOk && firstOk.keys[j] !== undefined ? firstOk.keys[j] : '';
+      headCols.push(dedupe(key));
+    }
+    headCols.push(dedupe('status'));
+
+    batchHead = headCols;
+    batchRows = parts.map((p, i) => [i + 1, ...p.inputs, ...p.results, p.status]);
+    renderBatch();
+    const barMsg = document.querySelector<HTMLElement>('[data-bar="spec-batch"] [data-msg]');
+    if (barMsg && records.length > 500) {
+      barMsg.textContent = `Showing the first 500 of ${records.length} rows.`;
+      barMsg.className = 'msg warn';
+    }
+  }
+
+  function renderBatch() {
+    if (!batchActive()) {
+      clearBtn.hidden = true;
+      render();
+      return;
+    }
+    clearBtn.hidden = false;
+    msg.textContent = `Batch active — ${batchRows.length} imported rows. Edit a field to return to live single calculation.`;
+    msg.className = 'msg';
+    note.hidden = true;
+    kv.innerHTML = '';
+    wrap.hidden = false;
+    empty.hidden = true;
+    head.innerHTML = `<tr>${batchHead.map((h) => `<th>${h}</th>`).join('')}</tr>`;
+    body.innerHTML = batchRows
+      .map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+      .join('');
+  }
+
+  // ---------- single (live) render ----------
 
   function render() {
     const v = values();
@@ -124,7 +306,11 @@ const { spec } = Astro.props;
     }
     msg.textContent = '';
     msg.className = 'msg';
-    kv.innerHTML = res.rows.map((r) => `<dt>${r.k}</dt><dd class="${r.cls ?? ''}">${r.v}</dd>`).join('');
+    const sys = getUnitSystem();
+    kv.innerHTML = res.rows.map((r) => {
+      const v = rowDisplay(spec.id, r.k, r.v, sys) ?? r.v;
+      return `<dt>${r.k}</dt><dd class="${r.cls ?? ''}">${v}</dd>`;
+    }).join('');
     if (res.note) { note.textContent = res.note; note.hidden = false; }
     if (res.list) {
       wrap.hidden = false; empty.hidden = true;
@@ -135,14 +321,81 @@ const { spec } = Astro.props;
     }
   }
 
+  // ---------- wiring ----------
+
   for (const f of spec.fields) {
     const el = document.getElementById(`f-${f.id}`);
-    el?.addEventListener('input', render);
-    el?.addEventListener('change', render);
+    const onEdit = () => {
+      if (batchActive()) {
+        batchRows = [];
+        batchHead = [];
+        const barMsg = document.querySelector<HTMLElement>('[data-bar="spec-batch"] [data-msg]');
+        if (barMsg) { barMsg.textContent = ''; barMsg.className = 'msg'; }
+      }
+      render();
+    };
+    el?.addEventListener('input', onEdit);
+    el?.addEventListener('change', onEdit);
   }
+
+  const bar = document.querySelector<HTMLElement>('[data-bar="spec-batch"]');
+  if (bar) {
+    wireDataBar(bar, (res: IngestResult) => computeBatch(res));
+  }
+
+  clearBtn.addEventListener('click', () => {
+    batchRows = [];
+    batchHead = [];
+    const barMsg = document.querySelector<HTMLElement>('[data-bar="spec-batch"] [data-msg]');
+    if (barMsg) { barMsg.textContent = ''; barMsg.className = 'msg'; }
+    renderBatch();
+  });
+
+  // Convert entered unit-field values across the switch (canonical pivot)
+  // and drop batch mode — toggling units is a fresh single calculation.
+  function convertInputs(from: 'metric' | 'imperial', to: 'metric' | 'imperial') {
+    for (const f of spec.fields) {
+      if (!(f.type === undefined || f.type === 'number')) continue;
+      if (!fieldGroup(spec.id, f.id, f.group as never)) continue;
+      const el = document.getElementById(`f-${f.id}`) as HTMLInputElement | null;
+      if (!el) continue;
+      const n = Number(el.value.trim());
+      if (!Number.isFinite(n)) continue;
+      const canon = from === 'metric' ? String(n) : displayInput(spec.id, f, el.value, 'imperial') ?? el.value;
+      const cn = Number(canon);
+      if (!Number.isFinite(cn)) continue;
+      el.value = to === 'metric' ? String(cn) : displayOutput(spec.id, f.id, cn, 'imperial', f.group as never) ?? String(cn);
+    }
+  }
+
+  // Field defaults in the markup are canonical (metric); on load in
+  // imperial they must be converted once before the first render.
+  let unitsNow: 'metric' | 'imperial' = 'metric';
+  if (getUnitSystem() === 'imperial') convertInputs('metric', 'imperial');
+  unitsNow = getUnitSystem();
+  document.addEventListener(UNITS_EVENT, (e) => {
+    const to = (e as CustomEvent<'metric' | 'imperial'>).detail;
+    const from = unitsNow;
+    unitsNow = to;
+    const wasBatch = batchActive();
+    if (wasBatch) {
+      batchRows = [];
+      batchHead = [];
+    }
+    convertInputs(from, to);
+    updateLabels();
+    render();
+    if (wasBatch) {
+      const barMsg = document.querySelector<HTMLElement>('[data-bar="spec-batch"] [data-msg]');
+      if (barMsg) { barMsg.textContent = ''; barMsg.className = 'msg'; }
+    }
+  });
+
+  updateLabels();
   render();
 
   const csvText = (): string => {
+    if (batchActive()) return toCSV(batchHead, batchRows);
     if (!last) return '';
     if (last.list) return toCSV(last.list.head, last.list.rows);
     return toCSV(['measure', 'value'], last.rows.map((r) => [r.k, r.v]));
@@ -156,6 +409,6 @@ const { spec } = Astro.props;
   });
   document.querySelector('#csv')?.addEventListener('click', () => {
     const t = csvText();
-    if (t) downloadFile(`${spec.id}.csv`, t, 'text/csv');
+    if (t) downloadFile(`${spec.id}${batchActive() ? '-batch' : ''}.csv`, t, 'text/csv');
   });
 </script>
