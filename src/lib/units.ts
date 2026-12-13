@@ -81,7 +81,7 @@ export type UnitGroupKey = keyof typeof GROUPS;
 interface FieldRegEntry {
   group: UnitGroupKey;
   /** per-field display override, e.g. concrete thickness shows inches, not feet */
-  imp?: { label: string; factor?: number };
+  imp?: GroupDef['imp'];
 }
 
 /**
@@ -214,8 +214,7 @@ export function displayInput(specId: string, field: Field, raw: string, sys: Uni
   const canon = GROUPS[entry.group].canon;
   // display unit = `factor` canonical units; canonical = display / factor
   const ratio = (display.factor ?? 1) / (canon.factor ?? 1);
-  const out = n / ratio;
-  return String(roundIn(out));
+  return String(roundIn(n / ratio));
 }
 
 /**

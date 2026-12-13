@@ -52,6 +52,7 @@ const { spec } = Astro.props;
           <button class="btn" id="copy" type="button">Copy</button>
           <button class="btn" id="csv" type="button">Export CSV</button>
           <button class="btn btn--err isolate" id="clear-data" type="button" hidden>Clear data</button>
+        </div>
       </Panel>
 
       <Panel class="span" title="Detail" sub="Row-level output, computed locally.">
@@ -62,6 +63,7 @@ const { spec } = Astro.props;
           </table>
         </div>
         <p class="empty" id="detail-empty">No row-level detail for this tool — load a CSV/JSON file into the inputs panel to compute it row by row.</p>
+      </Panel>
     </div>
   </div>
 </Base>
