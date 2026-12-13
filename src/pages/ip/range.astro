@@ -1,0 +1,225 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+import DataBar from '../../components/DataBar.astro';
+---
+
+<Base title="IP-04 · Range to CIDR" desc="Convert an IPv4 start–end range to a minimal list of CIDRs, or a CIDR back to its range. Batch mode imports your own ranges.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="IP-04" title="Range ⇄ CIDR" sub="Start–end addresses in, minimal CIDR list out — or the other direction.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Mode</span>
+            <select id="mode">
+              <option value="range">Range → CIDRs</option>
+              <option value="cidr">CIDR → Range</option>
+            </select>
+          </label>
+          <div id="range-fields">
+            <div class="row">
+              <label class="f grow">
+                <span class="lname">Start</span>
+                <input class="mono" id="r-start" value="192.168.1.0" spellcheck="false" />
+              </label>
+              <label class="f grow">
+                <span class="lname">End</span>
+                <input class="mono" id="r-end" value="192.168.3.255" spellcheck="false" />
+              </label>
+            </div>
+          </div>
+          <div id="cidr-fields" hidden>
+            <label class="f">
+              <span class="lname">CIDR</span>
+              <input class="mono" id="c-in" value="192.168.0.0/22" spellcheck="false" />
+            </label>
+          </div>
+        </div>
+        <DataBar
+          id="range-batch"
+          hint="Batch: drop a CSV/JSON list of start,end rows to convert them all."
+        />
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="res-kv"></dl>
+        <p class="msg" id="res-msg" role="status"></p>
+        <div class="tbl-wrap" id="res-table-wrap" hidden style="margin-top: 12px;">
+          <table class="tbl">
+            <thead><tr><th>CIDR</th><th class="num">Addresses</th></tr></thead>
+            <tbody id="res-table"></tbody>
+          </table>
+        </div>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="res-copy" type="button">Copy</button>
+        </div>
+      </Panel>
+
+      <Panel class="span" title="Batch results" sub="Every range row, converted locally.">
+        <div class="tbl-wrap" id="batch-wrap" hidden>
+          <table class="tbl">
+            <thead><tr><th>Start</th><th>End</th><th>CIDR list</th><th class="num">Blocks</th><th>Status</th></tr></thead>
+            <tbody id="batch-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="batch-empty">No batch loaded. Drop a CSV/JSON file with start,end columns into the panel on the left.</p>
+        <div class="row" id="batch-actions" hidden>
+          <button class="btn" id="batch-copy" type="button">Copy CSV</button>
+          <button class="btn" id="batch-csv" type="button">Export CSV</button>
+          <button class="btn btn--err isolate" id="batch-clear" type="button">Clear data</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { rangeToCidrs, cidrToRange, ipv4ToString, subnetInfo } from '../../lib/net';
+  import { wireDataBar, mapRows, toCSV, downloadFile, copyText } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const mode = $sel('mode');
+  const rangeFields = $('range-fields');
+  const cidrFields = $('cidr-fields');
+  const rStart = $in('r-start');
+  const rEnd = $in('r-end');
+  const cIn = $in('c-in');
+  const kv = $('res-kv');
+  const msg = $('res-msg');
+  const tableWrap = $('res-table-wrap');
+  const table = $('res-table');
+
+  let resText = '';
+
+  function setKV(rows: [string, string, string?][]) {
+    if (kv) kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+  }
+  function setTable(rows: [string, string][] | null) {
+    if (!tableWrap || !table) return;
+    if (!rows) { tableWrap.hidden = true; return; }
+    tableWrap.hidden = false;
+    table.innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`).join('');
+  }
+  function fail(text: string) {
+    if (msg) { msg.textContent = text; msg.className = 'msg err'; }
+    setKV([]); setTable(null); resText = '';
+  }
+
+  function runRange() {
+    const out = rangeToCidrs(rStart?.value ?? '', rEnd?.value ?? '');
+    if (out.error) return fail(out.error);
+    setKV([
+      ['Range', `${rStart?.value.trim()} – ${rEnd?.value.trim()}`, 'hl'],
+      ['Addresses', String(out.cidrs.reduce((acc, c) => {
+        const m = c.match(/\/(\d+)$/); const p = m ? Number(m[1]) : 32;
+        return acc + 2 ** (32 - p);
+      }, 0))],
+      ['CIDR blocks', String(out.cidrs.length)],
+    ]);
+    setTable(out.cidrs.map((c) => {
+      const m = c.match(/\/(\d+)$/); const p = m ? Number(m[1]) : 32;
+      return [c, String(2 ** (32 - p))];
+    }));
+    if (msg) { msg.textContent = ''; msg.className = 'msg'; }
+    resText = toCSV(['cidr', 'addresses'], out.cidrs.map((c) => {
+      const m = c.match(/\/(\d+)$/); const p = m ? Number(m[1]) : 32;
+      return [c, String(2 ** (32 - p))];
+    }));
+  }
+
+  function runCidr() {
+    const r = cidrToRange(cIn?.value ?? '');
+    if (!r) return fail('Enter a valid CIDR like 192.168.0.0/22.');
+    const info = subnetInfo(r.start, r.prefix);
+    setKV([
+      ['CIDR', cIn?.value.trim() ?? '', 'hl'],
+      ['Start', ipv4ToString(r.start)],
+      ['End', ipv4ToString(r.end)],
+      ['Addresses', String(info ? 2 ** (32 - r.prefix) : '—')],
+      ['Usable hosts', String(info ? info.hosts : '—')],
+    ]);
+    setTable(null);
+    if (msg) { msg.textContent = ''; msg.className = 'msg'; }
+    resText = `cidr,${cIn?.value.trim()}\nstart,${ipv4ToString(r.start)}\nend,${ipv4ToString(r.end)}`;
+  }
+
+  function run() {
+    if (!mode) return;
+    const isRange = mode.value === 'range';
+    if (rangeFields) rangeFields.hidden = !isRange;
+    if (cidrFields) cidrFields.hidden = isRange;
+    if (isRange) runRange(); else runCidr();
+  }
+
+  mode?.addEventListener('change', run);
+  rStart?.addEventListener('input', run);
+  rEnd?.addEventListener('input', run);
+  cIn?.addEventListener('input', run);
+  run();
+
+  $('res-copy')?.addEventListener('click', async () => {
+    const btn = $('res-copy')!;
+    const ok = await copyText(resText);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+
+  // ---------- batch ----------
+  const specs = [
+    { key: 'start', label: 'Start', aliases: ['start', 'from', 'begin', 'start_ip'] },
+    { key: 'end', label: 'End', aliases: ['end', 'to', 'finish', 'end_ip'] },
+  ];
+  interface BatchRow { start: string; end: string; cidrs: string; blocks: string; status: string }
+  let batchRows: BatchRow[] = [];
+
+  function renderBatch() {
+    const wrap = $('batch-wrap'); const empty = $('batch-empty');
+    const actions = $('batch-actions'); const body = $('batch-body');
+    if (!wrap || !empty || !actions || !body) return;
+    if (batchRows.length === 0) { wrap.hidden = true; empty.hidden = false; actions.hidden = true; return; }
+    wrap.hidden = false; empty.hidden = true; actions.hidden = false;
+    body.innerHTML = batchRows.map((r) => `<tr>
+      <td>${r.start}</td><td>${r.end}</td><td>${r.cidrs}</td><td class="num">${r.blocks}</td>
+      <td class="${r.status === 'ok' ? 'ok' : 'err'}">${r.status}</td></tr>`).join('');
+  }
+
+  const bar = document.querySelector('[data-bar="range-batch"]');
+  if (bar) {
+    wireDataBar(bar as HTMLElement, (res) => {
+      const mapped = mapRows(res, specs.map((s) => ({ ...s, parse: (v: string) => v.trim() })));
+      if (mapped.error) {
+        const m = bar.querySelector('[data-msg]');
+        if (m) { m.textContent = mapped.error; m.className = 'msg err'; }
+        return;
+      }
+      batchRows = mapped.data.slice(0, 500).map((row) => {
+        const start = String(row.start ?? '');
+        const end = String(row.end ?? '');
+        const out = rangeToCidrs(start, end);
+        if (out.error) return { start, end, cidrs: '—', blocks: '—', status: out.error };
+        return { start, end, cidrs: out.cidrs.join(' '), blocks: String(out.cidrs.length), status: 'ok' };
+      });
+      renderBatch();
+    });
+  }
+
+  $('batch-copy')?.addEventListener('click', async () => {
+    const btn = $('batch-copy')!;
+    const csv = toCSV(['start', 'end', 'cidrs', 'blocks', 'status'], batchRows.map((r) => [r.start, r.end, r.cidrs, r.blocks, r.status]));
+    const ok = await copyText(csv);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy CSV'), 1500);
+  });
+  $('batch-csv')?.addEventListener('click', () =>
+    downloadFile('ranges.csv', toCSV(['start', 'end', 'cidrs', 'blocks', 'status'], batchRows.map((r) => [r.start, r.end, r.cidrs, r.blocks, r.status])), 'text/csv'),
+  );
+  $('batch-clear')?.addEventListener('click', () => {
+    batchRows = [];
+    renderBatch();
+    const m = bar?.querySelector('[data-msg]');
+    if (m) { m.textContent = ''; m.className = 'msg'; }
+  });
+</script>

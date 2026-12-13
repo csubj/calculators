@@ -1,0 +1,129 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="FIN-03 · Inflation adjustment" desc="What today's money will cost later at a given inflation rate, or what a future amount is worth in today's money. Everything runs locally.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="FIN-03" title="Inflation adjustment" sub="Two directions: price today's basket later, or discount a future amount back to today.">
+        <div class="stack" style="margin-top: 14px;">
+          <div class="row">
+            <label class="f grow">
+              <span class="lname">Direction</span>
+              <select id="i-dir">
+                <option value="future">Today's amount → future cost</option>
+                <option value="present">Future amount → today's value</option>
+              </select>
+            </label>
+            <label class="f grow">
+              <span class="lname">Currency</span>
+              <select id="cur">
+                <option value="USD">$ USD</option>
+                <option value="EUR">€ EUR</option>
+                <option value="GBP">£ GBP</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="f grow"><span class="lname">Amount</span><input class="mono" id="i-v" type="number" min="0" step="any" value="100" /></label>
+            <label class="f grow"><span class="lname">Inflation % / year</span><input class="mono" id="i-r" type="number" step="any" value="3" /></label>
+            <label class="f grow"><span class="lname">Years</span><input class="mono" id="i-y" type="number" min="0" max="200" step="1" value="10" /></label>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="i-kv"></dl>
+        <p class="msg" id="i-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="i-copy" type="button">Copy</button>
+          <button class="btn" id="i-csv" type="button">Export CSV</button>
+        </div>
+      </Panel>
+
+      <Panel class="span" title="Year by year" sub="The same amount re-based each year, computed locally.">
+        <div class="tbl-wrap" id="i-wrap" hidden>
+          <table class="tbl">
+            <thead><tr><th class="num">Year</th><th class="num">Adjusted amount</th><th class="num">Cumulative inflation</th></tr></thead>
+            <tbody id="i-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="i-empty">No adjustment yet. Set an amount, a rate, and a term above.</p>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { inflateFuture, deflateToPresent, fmtMoney, type CurrencyCode } from '../../lib/fin';
+  import { toCSV, downloadFile, copyText } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const dir = $sel('i-dir'); const cur = $sel('cur');
+  const v = $in('i-v'); const r = $in('i-r'); const y = $in('i-y');
+  const kv = $('i-kv'); const msg = $('i-msg');
+  const wrap = $('i-wrap'); const empty = $('i-empty'); const body = $('i-body');
+
+  const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
+  const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
+
+  let csvText = '';
+
+  function run() {
+    if (!kv || !msg || !wrap || !empty || !body) return;
+    const value = num(v); const rate = num(r); const years = Math.round(num(y));
+    const toFuture = dir?.value !== 'present';
+    const result = toFuture ? inflateFuture(value, rate, years) : deflateToPresent(value, rate, years);
+    if (result === null) {
+      kv.innerHTML = '';
+      msg.textContent = 'Years must be a whole number from 0 to 200.';
+      msg.className = 'msg err';
+      wrap.hidden = true; empty.hidden = false;
+      csvText = '';
+      return;
+    }
+    msg.textContent = '';
+    msg.className = 'msg';
+
+    const rows: [string, string, string?][] = [
+      [toFuture ? 'Future cost' : "Today's value", fmtMoney(result, code()), 'hl'],
+      ['Amount', fmtMoney(value, code())],
+      ['Inflation', `${rate}% / year`],
+      ['Years', String(years)],
+      ['Total price change', `${(((1 + rate / 100) ** years - 1) * 100).toFixed(1)}%`],
+    ];
+    kv.innerHTML = rows.map(([k, val, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${val}</dd>`).join('');
+
+    wrap.hidden = false; empty.hidden = true;
+    const step = toFuture ? inflateFuture : deflateToPresent;
+    const lines: [number, number, number][] = [];
+    for (let n = 0; n <= years; n++) {
+      const adjusted = step(value, rate, n);
+      lines.push([n, adjusted ?? NaN, ((1 + rate / 100) ** n - 1) * 100]);
+    }
+    body.innerHTML = lines.map(([n, adjusted, cum]) => `<tr>
+      <td class="num">${n}</td>
+      <td class="num">${fmtMoney(adjusted, code(), 4)}</td>
+      <td class="num">${cum.toFixed(1)}%</td>
+    </tr>`).join('');
+
+    csvText = toCSV(['year', 'adjusted_amount', 'cumulative_inflation_pct'],
+      lines.map(([n, adjusted, cum]) => [n, adjusted.toFixed(2), cum.toFixed(2)]));
+  }
+
+  for (const el of [v, r, y]) el?.addEventListener('input', run);
+  for (const el of [dir, cur]) el?.addEventListener('change', run);
+  run();
+
+  $('i-copy')?.addEventListener('click', async () => {
+    const btn = $('i-copy')!;
+    const ok = await copyText(csvText || (kv?.textContent ?? ''));
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+  $('i-csv')?.addEventListener('click', () => { if (csvText) downloadFile('inflation.csv', csvText, 'text/csv'); });
+</script>

@@ -1,0 +1,139 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="UT-01 · Percentage" desc="Four percentage calculators: what is X% of Y, X is what % of Y, the change from X to Y, and add or remove a percent. All local.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="UT-01" title="Percentage calculator" sub="Four common percentage questions, answered live as you type.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">What is X% of Y?</span>
+            <div class="row">
+              <input class="mono grow" id="pc1-x" type="number" step="any" value="15" />
+              <span class="op">×</span>
+              <input class="mono grow" id="pc1-y" type="number" step="any" value="240" />
+              <span class="op">=</span>
+              <output class="mono out" id="pc1-out">—</output>
+            </div>
+          </label>
+          <label class="f">
+            <span class="lname">X is what % of Y?</span>
+            <div class="row">
+              <input class="mono grow" id="pc2-x" type="number" step="any" value="36" />
+              <span class="op">of</span>
+              <input class="mono grow" id="pc2-y" type="number" step="any" value="240" />
+              <span class="op">=</span>
+              <output class="mono out" id="pc2-out">—</output>
+            </div>
+          </label>
+          <label class="f">
+            <span class="lname">% change from X to Y</span>
+            <div class="row">
+              <input class="mono grow" id="pc3-x" type="number" step="any" value="240" />
+              <span class="op">→</span>
+              <input class="mono grow" id="pc3-y" type="number" step="any" value="180" />
+              <span class="op">=</span>
+              <output class="mono out" id="pc3-out">—</output>
+            </div>
+          </label>
+          <label class="f">
+            <span class="lname">Add / remove X% from Y</span>
+            <div class="row">
+              <select id="pc4-mode">
+                <option value="add">Add</option>
+                <option value="sub">Remove</option>
+              </select>
+              <input class="mono grow" id="pc4-x" type="number" step="any" value="15" />
+              <span class="op">%</span>
+              <span class="op">of</span>
+              <input class="mono grow" id="pc4-y" type="number" step="any" value="240" />
+              <span class="op">=</span>
+              <output class="mono out" id="pc4-out">—</output>
+            </div>
+          </label>
+        </div>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="pc-copy" type="button">Copy</button>
+        </div>
+        <p class="msg" id="pc-msg" role="status"></p>
+      </Panel>
+
+      <Panel title="Results" sub="Live, as you type. Nothing leaves the page.">
+        <dl class="kv" style="margin-top: 14px;" id="pc-kv"></dl>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { percentCalc, fmt, type PercentMode } from '../../lib/misc';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const num = (id: string): number | null => {
+    const el = $(id) as HTMLInputElement | null;
+    if (!el) return null;
+    const s = el.value.trim();
+    if (s === '') return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  let text = '';
+
+  function run() {
+    const kv = $('pc-kv'); const msg = $('pc-msg');
+    if (!kv || !msg) return;
+    const rows: [string, string][] = [];
+    const errs: string[] = [];
+
+    const out = (id: string, v: string) => { const el = $(id); if (el) el.textContent = v; };
+
+    const x1 = num('pc1-x'); const y1 = num('pc1-y');
+    const a = percentCalc('of', x1 ?? NaN, y1 ?? NaN);
+    if (a.value !== null) { out('pc1-out', fmt(a.value, 4)); rows.push([`What is ${x1}% of ${y1}?`, fmt(a.value, 4)]); }
+    else { out('pc1-out', '—'); errs.push(a.error ?? 'X% of Y'); }
+
+    const x2 = num('pc2-x'); const y2 = num('pc2-y');
+    const b = percentCalc('iswhat', x2 ?? NaN, y2 ?? NaN);
+    if (b.value !== null) { out('pc2-out', `${fmt(b.value, 4)}%`); rows.push([`${x2} is what % of ${y2}?`, `${fmt(b.value, 4)}%`]); }
+    else { out('pc2-out', '—'); errs.push(b.error ?? 'X is what % of Y'); }
+
+    const x3 = num('pc3-x'); const y3 = num('pc3-y');
+    const c = percentCalc('change', x3 ?? NaN, y3 ?? NaN);
+    if (c.value !== null) { out('pc3-out', `${c.value >= 0 ? '+' : ''}${fmt(c.value, 4)}%`); rows.push([`Change ${x3} → ${y3}`, `${c.value >= 0 ? '+' : ''}${fmt(c.value, 4)}%`]); }
+    else { out('pc3-out', '—'); errs.push(c.error ?? '% change from X to Y'); }
+
+    const isSub = ($('pc4-mode') as HTMLSelectElement | null)?.value === 'sub';
+    const x4 = num('pc4-x'); const y4 = num('pc4-y');
+    const d = percentCalc('apply' as PercentMode, y4 ?? NaN, (x4 ?? NaN) * (isSub ? -1 : 1));
+    if (d.value !== null) { out('pc4-out', fmt(d.value, 4)); rows.push([`${isSub ? 'Remove' : 'Add'} ${x4}% ${isSub ? 'from' : 'to'} ${y4}`, fmt(d.value, 4)]); }
+    else { out('pc4-out', '—'); errs.push(d.error ?? 'add/remove percent'); }
+
+    if (errs.length) {
+      msg.textContent = `Check the fields: ${errs.join('; ')}.`;
+      msg.className = 'msg err';
+    } else {
+      msg.textContent = '';
+      msg.className = 'msg';
+    }
+    kv.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+    text = rows.map(([k, v]) => `${k.replace(/,/g, ';')},${v}`).join('\n');
+  }
+
+  for (const id of ['pc1-x', 'pc1-y', 'pc2-x', 'pc2-y', 'pc3-x', 'pc3-y', 'pc4-x', 'pc4-y']) {
+    const el = $(id);
+    el?.addEventListener('input', run);
+  }
+  $('pc4-mode')?.addEventListener('change', run);
+  run();
+
+  $('pc-copy')?.addEventListener('click', async () => {
+    const btn = $('pc-copy')!;
+    const { copyText } = await import('../../lib/dataio');
+    const ok = await copyText(text);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+</script>

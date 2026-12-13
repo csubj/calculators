@@ -1,0 +1,230 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+import DataBar from '../../components/DataBar.astro';
+---
+
+<Base title="FIN-01 · Loan & amortization" desc="Loan payment, total interest, and a month-by-month amortization schedule with optional extra payments. Import your own loan list. Everything runs locally.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="FIN-01" title="Loan & amortization" sub="Payment in, full schedule out. Extra payments shorten the term.">
+        <div class="stack" style="margin-top: 14px;">
+          <div class="row">
+            <label class="f grow">
+              <span class="lname">Currency</span>
+              <select id="cur">
+                <option value="USD">$ USD</option>
+                <option value="EUR">€ EUR</option>
+                <option value="GBP">£ GBP</option>
+              </select>
+            </label>
+            <label class="f grow">
+              <span class="lname">Term unit</span>
+              <select id="term-unit">
+                <option value="years">years</option>
+                <option value="months">months</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="f grow"><span class="lname">Principal</span><input class="mono" id="l-p" type="number" min="0" step="any" value="250000" /></label>
+            <label class="f grow"><span class="lname">Annual rate %</span><input class="mono" id="l-r" type="number" step="any" value="6.5" /></label>
+          </div>
+          <div class="row">
+            <label class="f grow"><span class="lname">Term</span><input class="mono" id="l-t" type="number" min="0" step="any" value="30" /></label>
+            <label class="f grow"><span class="lname">Extra / month (optional)</span><input class="mono" id="l-x" type="number" min="0" step="any" placeholder="0" /></label>
+          </div>
+        </div>
+        <DataBar
+          id="loan-batch"
+          hint="Batch: drop a CSV/JSON list of loans (principal, rate, years) to compare payments."
+        />
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="l-kv"></dl>
+        <p class="msg" id="l-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="l-copy" type="button">Copy</button>
+          <button class="btn" id="l-csv" type="button">Export CSV</button>
+          <button class="btn" id="l-json" type="button">Export JSON</button>
+        </div>
+      </Panel>
+
+      <Panel class="span" title="Schedule" sub="Month-by-month, computed locally. Scroll for the full term.">
+        <div class="tbl-wrap" id="sched-wrap" hidden>
+          <table class="tbl">
+            <thead>
+              <tr><th class="num">Mo</th><th class="num">Payment</th><th class="num">Interest</th><th class="num">Principal</th><th class="num">Balance</th></tr>
+            </thead>
+            <tbody id="sched-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="sched-empty">No schedule yet. Enter a principal, rate, and term above.</p>
+      </Panel>
+
+      <Panel class="span" title="Batch comparison" sub="Every loan row, priced locally.">
+        <div class="tbl-wrap" id="batch-wrap" hidden>
+          <table class="tbl">
+            <thead><tr><th>Principal</th><th class="num">Rate %</th><th class="num">Term</th><th class="num">Payment / mo</th><th class="num">Total interest</th><th>Status</th></tr></thead>
+            <tbody id="batch-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="batch-empty">No batch loaded. Drop a CSV/JSON file with principal,rate,years columns into the panel above.</p>
+        <div class="row" id="batch-actions" hidden>
+          <button class="btn" id="batch-copy" type="button">Copy CSV</button>
+          <button class="btn" id="batch-csv" type="button">Export CSV</button>
+          <button class="btn btn--err isolate" id="batch-clear" type="button">Clear data</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { loanTotals, amortize, fmtMoney, type CurrencyCode } from '../../lib/fin';
+  import { wireDataBar, mapRows, toCSV, downloadFile, copyText } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const cur = $sel('cur');
+  const termUnit = $sel('term-unit');
+  const p = $in('l-p'); const r = $in('l-r'); const t = $in('l-t'); const x = $in('l-x');
+  const kv = $('l-kv'); const msg = $('l-msg');
+  const schedWrap = $('sched-wrap'); const schedEmpty = $('sched-empty'); const schedBody = $('sched-body');
+
+  const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
+  const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
+
+  let schedText = '';
+
+  function run() {
+    if (!kv || !msg || !schedWrap || !schedEmpty || !schedBody) return;
+    const principal = num(p); const rate = num(r); const termRaw = num(t);
+    const extra = (x?.value ?? '').trim() === '' ? 0 : num(x);
+    const months = termUnit?.value === 'months' ? Math.round(termRaw) : Math.round(termRaw * 12);
+
+    const totals = loanTotals(principal, rate, months);
+    if (!totals) {
+      kv.innerHTML = '';
+      msg.textContent = 'Principal must be positive and the term at least one month.';
+      msg.className = 'msg err';
+      schedWrap.hidden = true; schedEmpty.hidden = false;
+      schedText = '';
+      return;
+    }
+    const sched = amortize(principal, rate, months, extra);
+    msg.textContent = '';
+    msg.className = 'msg';
+
+    const rows: [string, string, string?][] = [
+      ['Monthly payment', fmtMoney(totals.payment, code()), 'hl'],
+      ['Total interest', fmtMoney(totals.totalInterest, code())],
+      ['Total paid', fmtMoney(totals.totalPaid, code())],
+      ['Term', `${months} months`],
+    ];
+    kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+
+    if (sched) {
+      schedWrap.hidden = false; schedEmpty.hidden = true;
+      schedBody.innerHTML = sched.rows.map((row) => `<tr>
+        <td class="num">${row.n}</td>
+        <td class="num">${fmtMoney(row.payment, code(), 4)}</td>
+        <td class="num">${fmtMoney(row.interest, code(), 4)}</td>
+        <td class="num">${fmtMoney(row.principal, code(), 4)}</td>
+        <td class="num">${fmtMoney(row.balance, code(), 4)}</td>
+      </tr>`).join('');
+      schedText = toCSV(
+        ['month', 'payment', 'interest', 'principal', 'balance'],
+        sched.rows.map((row) => [row.n, row.payment.toFixed(2), row.interest.toFixed(2), row.principal.toFixed(2), row.balance.toFixed(2)]),
+      );
+    } else {
+      schedWrap.hidden = true; schedEmpty.hidden = false;
+      schedText = '';
+    }
+  }
+
+  for (const el of [p, r, t, x]) el?.addEventListener('input', run);
+  for (const el of [cur, termUnit]) el?.addEventListener('change', run);
+  run();
+
+  $('l-copy')?.addEventListener('click', async () => {
+    const btn = $('l-copy')!;
+    const ok = await copyText(schedText || (kv?.textContent ?? ''));
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+  $('l-csv')?.addEventListener('click', () => { if (schedText) downloadFile('amortization.csv', schedText, 'text/csv'); });
+  $('l-json')?.addEventListener('click', () => {
+    if (!schedText) return;
+    const principal = num(p); const rate = num(r); const months = termUnit?.value === 'months' ? Math.round(num(t)) : Math.round(num(t) * 12);
+    downloadFile('loan.json', JSON.stringify({ principal, annualRatePct: rate, months, extraMonthly: (x?.value ?? '').trim() === '' ? 0 : num(x) }, null, 2), 'application/json');
+  });
+
+  // ---------- batch ----------
+  const specs = [
+    { key: 'principal', label: 'Principal', aliases: ['principal', 'amount', 'loan', 'balance'] },
+    { key: 'rate', label: 'Rate', aliases: ['rate', 'interest', 'apr', 'rate_pct'] },
+    { key: 'years', label: 'Years', aliases: ['years', 'term', 'term_years', 'yrs'] },
+  ];
+  interface BatchRow { principal: string; rate: string; term: string; payment: string; interest: string; status: string }
+  let batchRows: BatchRow[] = [];
+
+  function renderBatch() {
+    const wrap = $('batch-wrap'); const empty = $('batch-empty');
+    const actions = $('batch-actions'); const body = $('batch-body');
+    if (!wrap || !empty || !actions || !body) return;
+    if (batchRows.length === 0) { wrap.hidden = true; empty.hidden = false; actions.hidden = true; return; }
+    wrap.hidden = false; empty.hidden = true; actions.hidden = false;
+    body.innerHTML = batchRows.map((row) => `<tr>
+      <td>${row.principal}</td><td class="num">${row.rate}</td><td class="num">${row.term}</td>
+      <td class="num">${row.payment}</td><td class="num">${row.interest}</td>
+      <td class="${row.status === 'ok' ? 'ok' : 'err'}">${row.status}</td></tr>`).join('');
+  }
+
+  const bar = document.querySelector('[data-bar="loan-batch"]');
+  if (bar) {
+    wireDataBar(bar as HTMLElement, (res) => {
+      const mapped = mapRows(res, specs.map((s) => ({ ...s, parse: (v: string) => Number(v.replace(/[^0-9.\-]/g, '')) || 0 })));
+      const m = bar.querySelector('[data-msg]');
+      if (mapped.error) {
+        if (m) { m.textContent = mapped.error; m.className = 'msg err'; }
+        return;
+      }
+      batchRows = mapped.data.slice(0, 500).map((row) => {
+        const principal = Number(row.principal ?? 0);
+        const rate = Number(row.rate ?? 0);
+        const years = Number(row.years ?? 0);
+        const months = Math.round(years * 12);
+        const totals = loanTotals(principal, rate, months);
+        if (!totals) return { principal: String(principal), rate: String(rate), term: `${months} mo`, payment: '—', interest: '—', status: 'invalid row' };
+        return {
+          principal: String(principal), rate: String(rate), term: `${months} mo`,
+          payment: fmtMoney(totals.payment, code(), 4), interest: fmtMoney(totals.totalInterest, code(), 4), status: 'ok',
+        };
+      });
+      renderBatch();
+    });
+  }
+
+  $('batch-copy')?.addEventListener('click', async () => {
+    const btn = $('batch-copy')!;
+    const csv = toCSV(['principal', 'rate_pct', 'term_months', 'payment', 'total_interest', 'status'],
+      batchRows.map((row) => [row.principal, row.rate, row.term.replace(' mo', ''), row.payment, row.interest, row.status]));
+    const ok = await copyText(csv);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy CSV'), 1500);
+  });
+  $('batch-csv')?.addEventListener('click', () =>
+    downloadFile('loans.csv', toCSV(['principal', 'rate_pct', 'term_months', 'payment', 'total_interest', 'status'],
+      batchRows.map((row) => [row.principal, row.rate, row.term.replace(' mo', ''), row.payment, row.interest, row.status])), 'text/csv'),
+  );
+  $('batch-clear')?.addEventListener('click', () => {
+    batchRows = [];
+    renderBatch();
+    const m = bar?.querySelector('[data-msg]');
+    if (m) { m.textContent = ''; m.className = 'msg'; }
+  });
+</script>

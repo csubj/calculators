@@ -1,0 +1,16 @@
+/* Self-hosted: the site makes zero external requests.
+   Chivo and JetBrains Mono ship as variable faces covering the weights used. */
+@font-face {
+  font-family: 'Chivo';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/chivo-var.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrainsmono-var.woff2') format('woff2');
+}

@@ -1,0 +1,214 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="IP-02 · CIDR planner" desc="Split a CIDR block into subnets or aggregate a list of CIDRs into one covering block. Runs entirely in your browser.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="IP-02" title="CIDR planner" sub="Split a block, or aggregate a list into its smallest covering CIDR.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Mode</span>
+            <select id="mode">
+              <option value="split">Split a block into subnets</option>
+              <option value="aggregate">Aggregate a list of CIDRs</option>
+            </select>
+          </label>
+
+          <div id="split-fields">
+            <label class="f">
+              <span class="lname">Base CIDR</span>
+              <input class="mono" id="base-cidr" value="10.0.0.0/8" spellcheck="false" />
+            </label>
+            <label class="f" style="margin-top: 10px;">
+              <span class="lname">Split by</span>
+              <select id="split-by">
+                <option value="count">Number of subnets needed</option>
+                <option value="prefix">New prefix length</option>
+              </select>
+            </label>
+            <label class="f" style="margin-top: 10px;">
+              <span class="lname" id="split-target-label">Subnets needed</span>
+              <input class="mono" id="split-target" type="number" min="1" value="4" />
+            </label>
+          </div>
+
+          <div id="agg-fields" hidden>
+            <label class="f">
+              <span class="lname">CIDR list (one per line)</span>
+              <textarea class="mono" id="agg-list" rows="6" spellcheck="false"
+                placeholder="10.0.1.0/24&#10;10.0.2.0/24&#10;10.0.3.0/24"></textarea>
+            </label>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel title="Plan" sub="Computed locally, as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="plan-kv"></dl>
+        <p class="msg" id="plan-msg" role="status"></p>
+        <div class="tbl-wrap" id="plan-table-wrap" hidden style="margin-top: 12px;">
+          <table class="tbl">
+            <thead><tr><th>Subnet</th><th>Range</th><th class="num">Hosts</th></tr></thead>
+            <tbody id="plan-table"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="plan-empty">Fill in the form to see the plan.</p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="plan-copy" type="button">Copy</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { parseIPv4, ipv4ToString, maskFromPrefix, hostsFromPrefix, cidrToRange, coveringCidr } from '../../lib/net';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const mode = $sel('mode');
+  const splitFields = $('split-fields');
+  const aggFields = $('agg-fields');
+  const baseCidr = $in('base-cidr');
+  const splitBy = $sel('split-by');
+  const splitTarget = $in('split-target');
+  const splitTargetLabel = $('split-target-label');
+  const aggList = $('agg-list') as HTMLTextAreaElement | null;
+  const kv = $('plan-kv');
+  const msg = $('plan-msg');
+  const tableWrap = $('plan-table-wrap');
+  const table = $('plan-table');
+  const empty = $('plan-empty');
+
+  let planText = '';
+
+  function parseCidr(s: string): { addr: number; prefix: number } | null {
+    const m = s.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (!m) return null;
+    const addr = parseIPv4(m[1]);
+    const prefix = Number(m[2]);
+    if (addr === null || !(prefix >= 0 && prefix <= 32)) return null;
+    return { addr, prefix };
+  }
+
+  function setKV(rows: [string, string, string?][]) {
+    if (!kv) return;
+    kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+  }
+
+  function setTable(rows: [string, string, string][] | null) {
+    if (!tableWrap || !table || !empty) return;
+    if (!rows) {
+      tableWrap.hidden = true;
+      empty.hidden = false;
+      return;
+    }
+    tableWrap.hidden = false;
+    empty.hidden = true;
+    table.innerHTML = rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td class="num">${c}</td></tr>`).join('');
+  }
+
+  function fail(text: string) {
+    if (msg) { msg.textContent = text; msg.className = 'msg err'; }
+    setKV([]);
+    setTable(null);
+    planText = '';
+  }
+
+  function runSplit() {
+    const base = parseCidr(baseCidr?.value ?? '');
+    if (!base) return fail('Base must be a valid CIDR like 10.0.0.0/8.');
+    const by = splitBy?.value ?? 'count';
+    let newPrefix: number;
+    let subnets: number;
+    if (by === 'count') {
+      const n = Number(splitTarget?.value);
+      if (!Number.isInteger(n) || n < 1) return fail('Subnets needed must be a whole number of 1 or more.');
+      newPrefix = base.prefix + Math.ceil(Math.log2(n));
+      if (newPrefix > 32) return fail(`Splitting ${base.prefix} into ${n} subnets needs a prefix beyond /32. Impossible.`);
+      subnets = 2 ** (newPrefix - base.prefix);
+    } else {
+      const p = Number(splitTarget?.value);
+      if (!Number.isInteger(p) || !(p >= 0 && p <= 32)) return fail('New prefix must be a whole number 0–32.');
+      if (p < base.prefix) return fail(`New prefix /${p} is smaller than the base /${base.prefix} — that is a supernet, not a split.`);
+      newPrefix = p;
+      subnets = 2 ** (p - base.prefix);
+    }
+    const hosts = hostsFromPrefix(newPrefix);
+    setKV([
+      ['Base block', `${ipv4ToString(base.addr)}/${base.prefix}`, 'hl'],
+      ['New prefix', `/${newPrefix}`],
+      ['Subnets', String(subnets)],
+      ['Hosts per subnet', String(hosts)],
+      ['Total host addresses', String(subnets * 2 ** (32 - newPrefix))],
+    ]);
+    // list first subnets, capped
+    const cap = Math.min(subnets, 64);
+    const rows: [string, string, string][] = [];
+    const mask = maskFromPrefix(newPrefix);
+    let cur = base.addr & mask;
+    for (let i = 0; i < cap; i++) {
+      const r = cidrToRange(`${ipv4ToString(cur)}/${newPrefix}`);
+      rows.push([`${ipv4ToString(cur)}/${newPrefix}`, r ? `${ipv4ToString(r.start)} – ${ipv4ToString(r.end)}` : '—', String(hosts)]);
+      cur = (cur + 2 ** (32 - newPrefix)) >>> 0;
+      if (cur > 0xffffffff) break;
+    }
+    setTable(rows);
+    if (subnets > cap) {
+      if (msg) { msg.textContent = `Listing the first ${cap} of ${subnets} subnets.`; msg.className = 'msg warn'; }
+    } else if (msg) { msg.textContent = ''; msg.className = 'msg'; }
+    planText = toPlanText(rows);
+  }
+
+  function toPlanText(rows: [string, string, string][]) {
+    return ['subnet,range,hosts', ...rows.map((r) => `${r[0]},"${r[1]}",${r[2]}`)].join('\n');
+  }
+
+  function runAggregate() {
+    const lines = (aggList?.value ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return fail('Add at least one CIDR, one per line.');
+    const parsed: string[] = [];
+    for (const l of lines) {
+      if (!parseCidr(l)) return fail(`"${l}" is not a valid CIDR. Fix that line and try again.`);
+      parsed.push(l);
+    }
+    const cover = coveringCidr(parsed);
+    if (!cover) return fail('Could not aggregate — check the list.');
+    setKV([
+      ['CIDRs in list', String(parsed.length)],
+      ['Covering CIDR', cover.cidr, 'hl'],
+      ['Already one block', cover.single ? 'yes' : 'no — the list spans gaps', cover.single ? 'ok' : 'warn'],
+    ]);
+    setTable(null);
+    if (msg) { msg.textContent = ''; msg.className = 'msg'; }
+    planText = `covering_cidr,${cover.cidr}\nsingle_block,${cover.single ? 'yes' : 'no'}\ncidrs_in,${parsed.length}\n${parsed.join('\n')}`;
+  }
+
+  function run() {
+    if (!mode) return;
+    const isSplit = mode.value === 'split';
+    if (splitFields) splitFields.hidden = !isSplit;
+    if (aggFields) aggFields.hidden = isSplit;
+    if (splitTargetLabel) splitTargetLabel.textContent = splitBy?.value === 'prefix' ? 'New prefix length' : 'Subnets needed';
+    if (isSplit) runSplit();
+    else runAggregate();
+  }
+
+  mode?.addEventListener('change', run);
+  splitBy?.addEventListener('change', run);
+  baseCidr?.addEventListener('input', run);
+  splitTarget?.addEventListener('input', run);
+  aggList?.addEventListener('input', run);
+  run();
+
+  $('plan-copy')?.addEventListener('click', async () => {
+    const btn = $('plan-copy')!;
+    const { copyText } = await import('../../lib/dataio');
+    const ok = await copyText(planText);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+</script>

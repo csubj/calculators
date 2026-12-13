@@ -1,0 +1,127 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="IP-03 · Address converter" desc="Convert IPv4 and IPv6 addresses between dotted-decimal, decimal, hex, and binary. Runs entirely in your browser.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="IP-03" title="Address converter" sub="IPv4 or IPv6 in any common representation; every representation out.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Family</span>
+            <select id="family">
+              <option value="4">IPv4</option>
+              <option value="6">IPv6</option>
+            </select>
+          </label>
+          <label class="f">
+            <span class="lname" id="input-label">IPv4 address or decimal</span>
+            <input class="mono" id="value" value="192.168.1.10" spellcheck="false" />
+          </label>
+          <p class="psub" id="hint">IPv4 accepts dotted-decimal (192.168.1.10) or decimal (3232235530).</p>
+        </div>
+      </Panel>
+
+      <Panel title="All representations" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="reps"></dl>
+        <p class="msg" id="conv-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="conv-copy" type="button">Copy all</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import {
+    parseIPv4, ipv4ToString, decToIPv4,
+    parseIPv6, expandIPv6, compressIPv6, ipv6ToBinary,
+  } from '../../lib/net';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const family = $sel('family');
+  const value = $in('value');
+  const inputLabel = $('input-label');
+  const hint = $('hint');
+  const reps = $('reps');
+  const msg = $('conv-msg');
+
+  let copyText = '';
+
+  function binary32(n: number): string {
+    let s = '';
+    for (let i = 31; i >= 0; i--) s += ((n >>> i) & 1).toString();
+    return s.replace(/(.{8})(?=.)/g, '$1 ');
+  }
+
+  function run() {
+    if (!reps || !msg || !value) return;
+    const fam = family?.value ?? '4';
+    const v = value.value.trim();
+    const rows: [string, string][] = [];
+    if (fam === '4') {
+      let n: number | null = null;
+      if (v.includes('.')) n = parseIPv4(v);
+      else if (/^\d{1,10}$/.test(v)) n = decToIPv4(v);
+      else if (/^0x[0-9a-f]{1,8}$/i.test(v)) n = Number(v) >>> 0;
+      if (n === null) {
+        msg.textContent = 'Enter a dotted-decimal address, a decimal number, or hex like 0xC0A8010A.';
+        msg.className = 'msg err';
+        reps.innerHTML = '';
+        copyText = '';
+        return;
+      }
+      msg.textContent = '';
+      msg.className = 'msg';
+      rows.push(['Dotted-decimal', ipv4ToString(n)]);
+      rows.push(['Decimal', String(n >>> 0)]);
+      rows.push(['Hex', '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0')]);
+      rows.push(['Binary (32-bit)', binary32(n)]);
+    } else {
+      let big: bigint | null = null;
+      if (v.includes(':')) big = parseIPv6(v);
+      else if (/^\d{1,39}$/.test(v)) big = BigInt(v) <= (1n << 128n) - 1n ? BigInt(v) : null;
+      else if (/^[0-9a-f]{1,32}$/i.test(v)) big = BigInt('0x' + v);
+      if (big === null) {
+        msg.textContent = 'Enter an IPv6 address (2001:db8::1), a 128-bit decimal, or hex.';
+        msg.className = 'msg err';
+        reps.innerHTML = '';
+        copyText = '';
+        return;
+      }
+      msg.textContent = '';
+      msg.className = 'msg';
+      rows.push(['Compressed', compressIPv6(big.toString(16).padStart(32, '0').match(/.{4}/g)!.join(':')) ?? '—']);
+      rows.push(['Expanded', expandIPv6(big.toString(16).padStart(32, '0').match(/.{4}/g)!.join(':')) ?? '—']);
+      rows.push(['Decimal (128-bit)', big.toString(10)]);
+      const bin = ipv6ToBinary(big.toString(16).padStart(32, '0').match(/.{4}/g)!.join(':'));
+      rows.push(['Binary (128-bit)', bin ? bin.replace(/(.{8})(?=.)/g, '$1 ') : '—']);
+    }
+    reps.innerHTML = rows.map(([k, v2]) => `<dt>${k}</dt><dd>${v2}</dd>`).join('');
+    copyText = rows.map(([k, v2]) => `${k},${v2.includes(',') ? `"${v2}"` : v2}`).join('\n');
+  }
+
+  family?.addEventListener('change', () => {
+    if (inputLabel) inputLabel.textContent = family.value === '4' ? 'IPv4 address or decimal' : 'IPv6 address, decimal, or hex';
+    if (hint) hint.textContent = family.value === '4'
+      ? 'IPv4 accepts dotted-decimal (192.168.1.10) or decimal (3232235530).'
+      : 'IPv6 accepts 2001:db8::1, a 128-bit decimal, or hex. Embedded IPv4 is not supported.';
+    if (value) value.value = family.value === '4' ? '192.168.1.10' : '2001:db8::1';
+    run();
+  });
+  value?.addEventListener('input', run);
+  run();
+
+  $('conv-copy')?.addEventListener('click', async () => {
+    const btn = $('conv-copy')!;
+    const { copyText: cp } = await import('../../lib/dataio');
+    const ok = await cp(copyText);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy all'), 1500);
+  });
+</script>

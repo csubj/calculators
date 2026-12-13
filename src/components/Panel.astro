@@ -1,0 +1,20 @@
+---
+interface Props {
+  code?: string;
+  title?: string;
+  sub?: string;
+  class?: string;
+}
+const { code, title, sub, class: cls } = Astro.props;
+---
+
+<section class:list={['panel', cls]}>
+  {(code || title) && (
+    <div class="phead">
+      {code && <span class="pcode">{code}</span>}
+      {title && <h2 class="ptitle">{title}</h2>}
+    </div>
+  )}
+  {sub && <p class="psub">{sub}</p>}
+  <slot />
+</section>

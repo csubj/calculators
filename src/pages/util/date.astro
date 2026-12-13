@@ -1,0 +1,153 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="UT-02 · Date calculator" desc="Add or subtract days/weeks/months/years to a date, and get the exact difference between two dates. Everything runs locally.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="UT-02" title="Date calculator" sub="Add or subtract a span, or measure the exact gap between two dates.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Mode</span>
+            <select id="mode">
+              <option value="add">Add / subtract a span</option>
+              <option value="diff">Difference between two dates</option>
+            </select>
+          </label>
+          <div id="add-fields">
+            <div class="row">
+              <label class="f grow"><span class="lname">Start date</span><input class="mono" id="d-date" type="date" value="2026-01-15" /></label>
+            </div>
+            <div class="row">
+              <label class="f grow"><span class="lname">Amount</span><input class="mono" id="d-amount" type="number" step="1" value="30" /></label>
+              <label class="f grow">
+                <span class="lname">Unit</span>
+                <select id="d-unit">
+                  <option value="days">days</option>
+                  <option value="weeks">weeks</option>
+                  <option value="months">months</option>
+                  <option value="years">years</option>
+                </select>
+              </label>
+              <label class="f grow">
+                <span class="lname">Direction</span>
+                <select id="d-dir">
+                  <option value="add">Add</option>
+                  <option value="sub">Subtract</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div id="diff-fields" hidden>
+            <div class="row">
+              <label class="f grow"><span class="lname">Date A</span><input class="mono" id="d-a" type="date" value="2026-01-15" /></label>
+              <label class="f grow"><span class="lname">Date B</span><input class="mono" id="d-b" type="date" value="2026-06-30" /></label>
+            </div>
+          </div>
+          <p class="psub">Dates are handled as plain calendar dates. No network, no storage.</p>
+        </div>
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="d-kv"></dl>
+        <p class="msg" id="d-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="d-copy" type="button">Copy</button>
+          <button class="btn" id="d-ics" type="button">Export .ics</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { parseDateInput, formatDate, addDate, dateDiff } from '../../lib/misc';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const val = (id: string) => ((document.getElementById(id) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)?.value ?? '').trim();
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  let text = '';
+
+  function run() {
+    const kv = $('d-kv'); const msg = $('d-msg');
+    if (!kv || !msg) return;
+    const isAdd = val('mode') === 'add';
+    const addF = $('add-fields'); const diffF = $('diff-fields');
+    if (addF) addF.hidden = !isAdd;
+    if (diffF) diffF.hidden = isAdd;
+
+    if (isAdd) {
+      const base = parseDateInput(val('d-date'));
+      if (!base) { kv.innerHTML = ''; msg.textContent = 'Pick a start date.'; msg.className = 'msg err'; text = ''; return; }
+      const amountRaw = Number(val('d-amount'));
+      if (!Number.isFinite(amountRaw)) { kv.innerHTML = ''; msg.textContent = 'Amount must be a number.'; msg.className = 'msg err'; text = ''; return; }
+      const unit = val('d-unit') as 'days' | 'weeks' | 'months' | 'years';
+      const dir = val('d-dir') === 'sub' ? -1 : 1;
+      const res = addDate(base, dir * amountRaw, unit);
+      msg.textContent = ''; msg.className = 'msg';
+      const rows: [string, string, string?][] = [
+        ['Start', formatDate(base)],
+        ['Span', `${dir < 0 ? '−' : '+'}${Math.abs(amountRaw)} ${unit}`],
+        ['Result', formatDate(res), 'hl'],
+        ['Day of week', WEEKDAYS[res.getUTCDay()]],
+      ];
+      kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+      text = rows.map(([k, v]) => `${k},${v}`).join('\n');
+      return;
+    }
+
+    const a = parseDateInput(val('d-a'));
+    const b = parseDateInput(val('d-b'));
+    if (!a || !b) { kv.innerHTML = ''; msg.textContent = 'Pick both dates.'; msg.className = 'msg err'; text = ''; return; }
+    const diff = dateDiff(a, b);
+    msg.textContent = ''; msg.className = 'msg';
+    const rows: [string, string, string?][] = [
+      ['Date A', formatDate(a)],
+      ['Date B', formatDate(b)],
+      ['Calendar difference', `${diff.days} days`, 'hl'],
+      ['Whole weeks', `${diff.weeks}`],
+      ['Calendar months + rest', `${diff.months} mo ${diff.restDays} d`],
+      ['In months (approx)', `${(diff.days / 30.4375).toFixed(2)}`],
+      ['In years (approx)', `${(diff.days / 365.25).toFixed(2)}`],
+    ];
+    kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+    text = rows.map(([k, v]) => `${k},${v}`).join('\n');
+  }
+
+  for (const id of ['d-date', 'd-amount', 'd-a', 'd-b']) {
+    $(id)?.addEventListener('input', run);
+  }
+  for (const id of ['d-unit', 'd-dir', 'mode']) {
+    $(id)?.addEventListener('change', run);
+  }
+  run();
+
+  $('d-copy')?.addEventListener('click', async () => {
+    const btn = $('d-copy')!;
+    const { copyText } = await import('../../lib/dataio');
+    const ok = await copyText(text);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+
+  // .ics export for add-mode results
+  $('d-ics')?.addEventListener('click', async () => {
+    const { downloadFile } = await import('../../lib/dataio');
+    const base = parseDateInput(val('d-date'));
+    if (!base) return;
+    const amountRaw = Number(val('d-amount'));
+    if (!Number.isFinite(amountRaw)) return;
+    const dir = val('d-dir') === 'sub' ? -1 : 1;
+    const res = addDate(base, dir * amountRaw, val('d-unit') as 'days' | 'weeks' | 'months' | 'years');
+    const stamp = formatDate(res).replace(/-/g, '');
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//bench//date//EN',
+      'BEGIN:VEVENT', `UID:${Date.now()}@bench`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`,
+      `DTSTART;VALUE=DATE:${stamp}`, `SUMMARY:${dir < 0 ? 'Subtracted' : 'Added'} ${Math.abs(amountRaw)} ${val('d-unit')}`,
+      'END:VEVENT', 'END:VCALENDAR', '',
+    ].join('\r\n');
+    downloadFile('date-event.ics', ics, 'text/calendar');
+  });
+</script>

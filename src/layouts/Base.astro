@@ -1,0 +1,40 @@
+---
+import '../styles/fonts.css';
+import '../styles/console.css';
+
+interface Props {
+  title: string;
+  desc?: string;
+}
+const { title, desc } = Astro.props;
+const rawBase = import.meta.env.BASE_URL;
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · bench</title>
+    {desc && <meta name="description" content={desc} />}
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="chead">
+      <a class="wordmark" href={base}>bench<span class="caret" aria-hidden="true"></span></a>
+      <a class="home" href={base}>INDEX</a>
+      <span class="status">
+        <span class="dot" aria-hidden="true"></span>
+        LOCAL ONLY<span class="long">&nbsp;· NOTHING LEAVES THIS DEVICE</span>
+      </span>
+    </header>
+    <main>
+      <slot />
+    </main>
+    <footer class="cfoot">
+      <span class="guarantee">EVERY CALCULATION RUNS IN YOUR BROWSER — NO NETWORK · NO ACCOUNTS · NO TRACKING</span>
+      <a href="https://github.com/csubj/calculators">source on github</a>
+    </footer>
+  </body>
+</html>

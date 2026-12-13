@@ -1,0 +1,269 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+import DataBar from '../../components/DataBar.astro';
+---
+
+<Base title="IP-01 · Subnet calculator" desc="IPv4 subnet calculator: address and prefix to network, broadcast, host range, mask, and wildcard. Batch mode imports your own list.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="IP-01" title="Subnet calculator" sub="Address and prefix in. Network, broadcast, host range, mask, and wildcard out.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Address</span>
+            <input class="mono" id="addr" placeholder="192.168.1.10" value="192.168.1.10" spellcheck="false" />
+          </label>
+          <label class="f">
+            <span class="lname">Prefix or dotted mask</span>
+            <input class="mono" id="pmask" placeholder="24 or 255.255.255.0" value="24" spellcheck="false" />
+          </label>
+          <p class="psub">Enter a prefix length (0–32) or a dotted mask like 255.255.255.0.</p>
+        </div>
+        <DataBar
+          id="subnet-batch"
+          hint="Batch: drop a CSV/JSON list of address,prefix rows to compute them all."
+        />
+      </Panel>
+
+      <Panel title="Result" sub="Single calculation, updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="single">
+          <dt>Network</dt><dd class="hl" id="r-network"></dd>
+          <dt>Broadcast</dt><dd id="r-broadcast"></dd>
+          <dt>Host range</dt><dd id="r-range"></dd>
+          <dt>Usable hosts</dt><dd id="r-hosts"></dd>
+          <dt>Subnet mask</dt><dd id="r-mask"></dd>
+          <dt>Wildcard</dt><dd id="r-wildcard"></dd>
+          <dt>Prefix</dt><dd id="r-prefix"></dd>
+        </dl>
+        <p class="msg" id="single-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="copy-single" type="button">Copy</button>
+        </div>
+      </Panel>
+
+      <Panel class="span" title="Batch results" sub="Every row of your loaded list, computed locally.">
+        <div class="tbl-wrap" id="batch-wrap" hidden>
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Address</th><th>Prefix</th><th>Network</th><th>Broadcast</th>
+                <th class="num">Hosts</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="batch-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="batch-empty">No batch loaded. Drop a CSV/JSON file with address,prefix columns into the panel on the left.</p>
+        <div class="row" id="batch-actions" hidden>
+          <button class="btn" id="batch-copy" type="button">Copy CSV</button>
+          <button class="btn" id="batch-csv" type="button">Export CSV</button>
+          <button class="btn" id="batch-json" type="button">Export JSON</button>
+          <button class="btn btn--err isolate" id="batch-clear" type="button">Clear data</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { parseIPv4, subnetInfo, ipv4ToString, prefixFromMask } from '../../lib/net';
+  import { wireDataBar, mapRows, toCSV, downloadFile, copyText } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+
+  // ---------- single ----------
+  function parsePMask(raw: string): { prefix: number } | { error: string } {
+    const s = raw.trim();
+    if (s.includes('.')) {
+      const mask = parseIPv4(s);
+      if (mask === null) return { error: 'That is not a valid dotted mask.' };
+      const p = prefixFromMask(mask);
+      if (p === null) return { error: 'That mask is not contiguous (bits must be all 1s then all 0s).' };
+      return { prefix: p };
+    }
+    const p = Number(s);
+    if (!/^\d{1,2}$/.test(s) || !(p >= 0 && p <= 32)) return { error: 'Prefix must be 0–32, or a dotted mask.' };
+    return { prefix: p };
+  }
+
+  let current: { addr: string; info: NonNullable<ReturnType<typeof subnetInfo>>; p: number } | null = null;
+
+  function runSingle() {
+    const addrEl = $in('addr');
+    const pmEl = $in('pmask');
+    const msg = $('single-msg');
+    if (!addrEl || !pmEl || !msg) return;
+    const v = parseIPv4(addrEl.value);
+    if (v === null) {
+      msg.textContent = 'Enter a valid IPv4 address like 192.168.1.10.';
+      msg.className = 'msg err';
+      current = null;
+      return;
+    }
+    const pm = parsePMask(pmEl.value);
+    if ('error' in pm) {
+      msg.textContent = pm.error;
+      msg.className = 'msg err';
+      current = null;
+      return;
+    }
+    const info = subnetInfo(v, pm.prefix);
+    if (!info) return;
+    msg.textContent = '';
+    msg.className = 'msg';
+    $('r-network')!.textContent = `${ipv4ToString(info.network)}/${info.prefix}`;
+    $('r-broadcast')!.textContent = ipv4ToString(info.broadcast);
+    $('r-range')!.textContent = info.first === info.last
+      ? ipv4ToString(info.first)
+      : `${ipv4ToString(info.first)} – ${ipv4ToString(info.last)}`;
+    $('r-hosts')!.textContent = String(info.hosts);
+    $('r-mask')!.textContent = `${ipv4ToString(info.mask)} (/${info.prefix})`;
+    $('r-wildcard')!.textContent = ipv4ToString(info.wildcard);
+    $('r-prefix')!.textContent = `/${info.prefix}`;
+    current = { addr: addrEl.value.trim(), info, p: pm.prefix };
+  }
+
+  $('addr')?.addEventListener('input', runSingle);
+  $('pmask')?.addEventListener('input', runSingle);
+  runSingle();
+
+  $('copy-single')?.addEventListener('click', async () => {
+    if (!current) return;
+    const { addr, info, p } = current;
+    const text = [
+      `address,${addr}`,
+      `prefix,${p}`,
+      `network,${ipv4ToString(info.network)}/${p}`,
+      `broadcast,${ipv4ToString(info.broadcast)}`,
+      `host_range,"${ipv4ToString(info.first)} - ${ipv4ToString(info.last)}"`,
+      `usable_hosts,${info.hosts}`,
+      `mask,${ipv4ToString(info.mask)}`,
+      `wildcard,${ipv4ToString(info.wildcard)}`,
+    ].join('\n');
+    const btn = $('copy-single')!;
+    const ok = await copyText(text);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+
+  // ---------- batch ----------
+  const specs = [
+    { key: 'address', label: 'Address', aliases: ['address', 'ip', 'addr', 'ip_address'] },
+    { key: 'prefix', label: 'Prefix', aliases: ['prefix', 'mask', 'cidr', 'prefix_length', 'netmask'] },
+  ];
+
+  interface BatchRow {
+    address: string;
+    prefix: string;
+    network: string;
+    broadcast: string;
+    hosts: string;
+    status: string;
+  }
+  let batchRows: BatchRow[] = [];
+
+  function renderBatch() {
+    const wrap = $('batch-wrap');
+    const empty = $('batch-empty');
+    const actions = $('batch-actions');
+    const body = $('batch-body');
+    if (!wrap || !empty || !actions || !body) return;
+    if (batchRows.length === 0) {
+      wrap.hidden = true;
+      empty.hidden = false;
+      actions.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    empty.hidden = true;
+    actions.hidden = false;
+    body.innerHTML = batchRows
+      .map(
+        (r) => `<tr>
+          <td>${r.address}</td><td>${r.prefix}</td><td>${r.network}</td><td>${r.broadcast}</td>
+          <td class="num">${r.hosts}</td>
+          <td class="${r.status === 'ok' ? 'ok' : 'err'}">${r.status}</td>
+        </tr>`,
+      )
+      .join('');
+  }
+
+  function computeBatch(data: Record<string, unknown>[]) {
+    batchRows = data.slice(0, 500).map((row) => {
+      const address = String(row.address ?? '').trim();
+      const raw = String(row.prefix ?? '').trim();
+      const v = parseIPv4(address);
+      if (v === null) {
+        return { address, prefix: raw, network: '—', broadcast: '—', hosts: '—', status: 'bad address' };
+      }
+      const pm = raw.includes('.')
+        ? (() => { const m = parseIPv4(raw); const p = m === null ? null : prefixFromMask(m); return p === null ? { error: 'bad mask' } : { prefix: p }; })()
+        : parsePMask(raw);
+      if ('error' in pm) {
+        return { address, prefix: raw, network: '—', broadcast: '—', hosts: '—', status: pm.error };
+      }
+      const info = subnetInfo(v, pm.prefix);
+      if (!info) return { address, prefix: raw, network: '—', broadcast: '—', hosts: '—', status: 'bad prefix' };
+      return {
+        address,
+        prefix: `/${pm.prefix}`,
+        network: `${ipv4ToString(info.network)}/${pm.prefix}`,
+        broadcast: ipv4ToString(info.broadcast),
+        hosts: String(info.hosts),
+        status: 'ok',
+      };
+    });
+    if (data.length > 500) {
+      const msg = document.querySelector('[data-bar="subnet-batch"] [data-msg]');
+      if (msg) {
+        msg.textContent = `Showing the first 500 of ${data.length} rows.`;
+        msg.className = 'msg warn';
+      }
+    }
+    renderBatch();
+  }
+
+  const bar = document.querySelector('[data-bar="subnet-batch"]');
+  if (bar) {
+    wireDataBar(bar as HTMLElement, (res) => {
+      const mapped = mapRows(res, specs.map((s) => ({ ...s, parse: (v: string) => v.trim() })));
+      if (mapped.error) {
+        const msg = bar.querySelector('[data-msg]');
+        if (msg) {
+          msg.textContent = mapped.error;
+          msg.className = 'msg err';
+        }
+        return;
+      }
+      computeBatch(mapped.data);
+    });
+  }
+
+  function batchCSV() {
+    return toCSV(
+      ['address', 'prefix', 'network', 'broadcast', 'usable_hosts', 'status'],
+      batchRows.map((r) => [r.address, r.prefix, r.network, r.broadcast, r.hosts, r.status]),
+    );
+  }
+
+  $('batch-copy')?.addEventListener('click', async () => {
+    const btn = $('batch-copy')!;
+    const ok = await copyText(batchCSV());
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy CSV'), 1500);
+  });
+  $('batch-csv')?.addEventListener('click', () => downloadFile('subnet-batch.csv', batchCSV(), 'text/csv'));
+  $('batch-json')?.addEventListener('click', () =>
+    downloadFile('subnet-batch.json', JSON.stringify(batchRows, null, 2), 'application/json'),
+  );
+  $('batch-clear')?.addEventListener('click', () => {
+    batchRows = [];
+    renderBatch();
+    const msg = bar?.querySelector('[data-msg]');
+    if (msg) {
+      msg.textContent = '';
+      msg.className = 'msg';
+    }
+  });
+</script>

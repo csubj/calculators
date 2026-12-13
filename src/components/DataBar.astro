@@ -1,0 +1,15 @@
+---
+interface Props {
+  id: string;
+  accept?: string;
+  hint?: string;
+}
+const { id, accept = '.csv,.json', hint = 'Drop a CSV or JSON file here, or load one.' } = Astro.props;
+---
+
+<div class="databar" data-bar={id}>
+  <label class="btn" for={`${id}-file`}>Load data</label>
+  <input id={`${id}-file`} type="file" accept={accept} hidden />
+  <span class="drop grow" data-drop>{hint}</span>
+  <span class="msg" data-msg role="status" aria-live="polite"></span>
+</div>

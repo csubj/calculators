@@ -1,0 +1,141 @@
+---
+import Base from '../layouts/Base.astro';
+import { FAMILIES, TOOLS, toolsByFamily } from '../lib/tools';
+const rawBase = import.meta.env.BASE_URL;
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+---
+
+<Base
+  title="The local calculation console"
+  desc="A calculator hub where every computation runs in your browser. Load your own data, get the answer, export the result — nothing is uploaded."
+>
+  <div class="hub-intro">
+    <h1>Calculators that never leave your device.</h1>
+    <p>
+      Every tool on this bench runs entirely in your browser. Load your own data, get the
+      answer, export the result. Nothing is uploaded — there is no server to upload it to.
+    </p>
+  </div>
+
+  <div class="hub-grid">
+    <nav class="rail" aria-label="Tool families">
+      {
+        FAMILIES.map((fam) => (
+          <div class="rail-group" data-open="true">
+            <button type="button" aria-expanded="true" data-rail>
+              <span class="tick" aria-hidden="true">▾</span>
+              {fam.label}
+            </button>
+            <div class="rail-list">
+              <ul>
+                {toolsByFamily(fam.id).map((t) => (
+                  <li>
+                    <a href={`${base}${t.href.replace(/^\//, '')}`}>
+                      <span class="code">{t.code}</span>
+                      {t.name}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        ))
+      }
+    </nav>
+
+    <div class="field">
+      <section class="panel span-all">
+        <div class="phead">
+          <span class="pcode">IP-01</span>
+          <h2 class="ptitle">Subnet calculator — live</h2>
+        </div>
+        <p class="psub">Type an address and prefix. The math runs here, in this page. No request is made.</p>
+        <div class="row" style="margin-top: 12px;">
+          <label class="f grow">
+            <span class="lname">Address</span>
+            <input class="mono" id="demo-addr" value="192.168.1.10" spellcheck="false" />
+          </label>
+          <label class="f" style="width: 90px;">
+            <span class="lname">Prefix</span>
+            <input class="mono" id="demo-prefix" type="number" min="0" max="32" value="24" />
+          </label>
+        </div>
+        <dl class="kv" style="margin-top: 14px;">
+          <dt>Network</dt><dd id="demo-network" class="hl"></dd>
+          <dt>Broadcast</dt><dd id="demo-broadcast"></dd>
+          <dt>Host range</dt><dd id="demo-range"></dd>
+          <dt>Usable hosts</dt><dd id="demo-hosts"></dd>
+        </dl>
+        <p class="msg" id="demo-msg" role="status"></p>
+      </section>
+
+      {
+        TOOLS.map((t) => (
+          <a class="panel tool-tile" href={`${base}${t.href.replace(/^\//, '')}`}>
+            <div class="phead">
+              <span class="pcode">{t.code}</span>
+              <h3 class="ptitle">{t.name}</h3>
+            </div>
+            <p class="job">{t.job}</p>
+            <span class="open">OPEN</span>
+          </a>
+        ))
+      }
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { parseIPv4, subnetInfo, ipv4ToString } from '../lib/net';
+
+  // --- rail: panel expansion along one axis ---
+  for (const btn of document.querySelectorAll('[data-rail]')) {
+    btn.addEventListener('click', () => {
+      const group = btn.closest('.rail-group') as HTMLElement | null;
+      if (!group) return;
+      const open = group.dataset.open === 'true';
+      group.dataset.open = String(!open);
+      btn.setAttribute('aria-expanded', String(!open));
+    });
+  }
+
+  // --- live subnet demo ---
+  const addr = document.getElementById('demo-addr') as HTMLInputElement | null;
+  const prefix = document.getElementById('demo-prefix') as HTMLInputElement | null;
+  const outNetwork = document.getElementById('demo-network');
+  const outBroadcast = document.getElementById('demo-broadcast');
+  const outRange = document.getElementById('demo-range');
+  const outHosts = document.getElementById('demo-hosts');
+  const msg = document.getElementById('demo-msg');
+
+  function runDemo() {
+    if (!addr || !prefix || !outNetwork || !outBroadcast || !outRange || !outHosts || !msg) return;
+    const v = parseIPv4(addr.value);
+    const p = Number(prefix.value);
+    if (v === null) {
+      msg.textContent = 'Enter a valid dotted-decimal IPv4 address, like 192.168.1.10.';
+      msg.className = 'msg err';
+      return;
+    }
+    if (!(p >= 0 && p <= 32)) {
+      msg.textContent = 'Prefix must be a whole number from 0 to 32.';
+      msg.className = 'msg err';
+      return;
+    }
+    const info = subnetInfo(v, p);
+    if (!info) return;
+    msg.textContent = '';
+    msg.className = 'msg';
+    outNetwork.textContent = `${ipv4ToString(info.network)}/${p}`;
+    outBroadcast.textContent = ipv4ToString(info.broadcast);
+    outRange.textContent =
+      info.first === info.last
+        ? ipv4ToString(info.first)
+        : `${ipv4ToString(info.first)} – ${ipv4ToString(info.last)}`;
+    outHosts.textContent = String(info.hosts);
+  }
+
+  addr?.addEventListener('input', runDemo);
+  prefix?.addEventListener('input', runDemo);
+  runDemo();
+</script>

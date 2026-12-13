@@ -1,0 +1,162 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="FIN-04 · Savings goal" desc="How long a goal takes with your savings rate and return, or the monthly contribution a deadline demands. Progress reads as a gauge. Everything runs locally.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="FIN-04" title="Savings goal" sub="Two questions: how long will it take, or what must I save each month?">
+        <div class="stack" style="margin-top: 14px;">
+          <div class="row">
+            <label class="f grow">
+              <span class="lname">Question</span>
+              <select id="g-mode">
+                <option value="time">How long to the goal?</option>
+                <option value="need">Monthly needed for a deadline</option>
+              </select>
+            </label>
+            <label class="f grow">
+              <span class="lname">Currency</span>
+              <select id="cur">
+                <option value="USD">$ USD</option>
+                <option value="EUR">€ EUR</option>
+                <option value="GBP">£ GBP</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="f grow"><span class="lname">Target</span><input class="mono" id="g-target" type="number" min="0" step="any" value="100000" /></label>
+            <label class="f grow"><span class="lname">Saved so far</span><input class="mono" id="g-start" type="number" min="0" step="any" value="10000" /></label>
+          </div>
+          <div class="row" id="g-time-fields">
+            <label class="f grow"><span class="lname">Monthly savings</span><input class="mono" id="g-monthly" type="number" min="0" step="any" value="500" /></label>
+            <label class="f grow"><span class="lname">Annual return %</span><input class="mono" id="g-rate" type="number" step="any" value="5" /></label>
+          </div>
+          <div class="row" id="g-deadline-fields" hidden>
+            <label class="f grow"><span class="lname">Deadline (years)</span><input class="mono" id="g-years" type="number" min="0" step="any" value="5" /></label>
+            <label class="f grow"><span class="lname">Annual return %</span><input class="mono" id="g-rate2" type="number" step="any" value="5" /></label>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <div class="gauge" id="g-gauge" style="margin-top: 4px;">
+          <div class="grow"><span class="glabel">Saved toward goal</span><span class="gval" id="g-prog-val"></span></div>
+          <div class="track"><div class="fill" id="g-prog-fill" style="transform: scaleX(0);"></div></div>
+        </div>
+        <dl class="kv" style="margin-top: 16px;" id="g-kv"></dl>
+        <p class="msg" id="g-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="g-copy" type="button">Copy</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { monthsToGoal, requiredMonthly, fmtMoney, type CurrencyCode } from '../../lib/fin';
+  import { addDate, formatDate } from '../../lib/misc';
+  import { copyText } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+
+  const mode = $sel('g-mode'); const cur = $sel('cur');
+  const target = $in('g-target'); const start = $in('g-start');
+  const monthly = $in('g-monthly'); const rate = $in('g-rate');
+  const years = $in('g-years'); const rate2 = $in('g-rate2');
+  const kv = $('g-kv'); const msg = $('g-msg');
+  const progVal = $('g-prog-val'); const progFill = $('g-prog-fill'); const gauge = $('g-gauge');
+
+  const code = (): CurrencyCode => (cur?.value === 'EUR' ? 'EUR' : cur?.value === 'GBP' ? 'GBP' : 'USD');
+  const num = (el: HTMLInputElement | null): number => Number((el?.value ?? '').trim());
+
+  let text = '';
+
+  function todayUtc(): Date {
+    const now = new Date();
+    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  }
+
+  function run() {
+    if (!kv || !msg || !progVal || !progFill || !gauge) return;
+    const isTime = mode?.value !== 'need';
+    const timeF = $('g-time-fields'); const deadlineF = $('g-deadline-fields');
+    if (timeF) timeF.hidden = !isTime;
+    if (deadlineF) deadlineF.hidden = isTime;
+
+    const tgt = num(target); const st = num(start);
+
+    // progress gauge always reads saved/target
+    if (tgt > 0) {
+      const pct = Math.min((st / tgt) * 100, 100);
+      progVal.textContent = `${fmtMoney(st, code())} / ${fmtMoney(tgt, code())} — ${pct.toFixed(1)}%`;
+      progFill.style.transform = `scaleX(${pct / 100})`;
+      gauge.className = 'gauge';
+    } else {
+      progVal.textContent = '—';
+      progFill.style.transform = 'scaleX(0)';
+      gauge.className = 'gauge';
+    }
+
+    if (isTime) {
+      const res = monthsToGoal(tgt, st, num(monthly), num(rate));
+      if (res.months === null) {
+        kv.innerHTML = '';
+        msg.textContent = res.capped
+          ? `At ${fmtMoney(num(monthly), code())} a month this goal is out of reach within 100 years. Raise the savings or the return.`
+          : 'Target must be positive, and saved amount and monthly savings must not be negative.';
+        msg.className = 'msg err';
+        text = '';
+        return;
+      }
+      msg.textContent = '';
+      msg.className = 'msg';
+      const reach = res.months === 0 ? todayUtc() : addDate(todayUtc(), res.months, 'months');
+      const rows: [string, string, string?][] = [
+        ['Time to goal', res.months === 0 ? 'already there' : `${res.months} months (~${(res.months / 12).toFixed(1)} years)`, 'hl'],
+        ['Reached around', res.months === 0 ? 'today' : formatDate(reach)],
+        ['Monthly savings', fmtMoney(num(monthly), code())],
+        ['Annual return', `${num(rate)}%`],
+      ];
+      kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+      text = rows.map(([k, v]) => `${k.replace(/,/g, ';')},${v}`).join('\n');
+      return;
+    }
+
+    const months = Math.round(num(years) * 12);
+    const need = requiredMonthly(tgt, st, months, num(rate2));
+    if (need === null || need < 0) {
+      kv.innerHTML = '';
+      msg.textContent = 'Deadline must be at least one month out, and the target positive.';
+      msg.className = 'msg err';
+      text = '';
+      return;
+    }
+    msg.textContent = '';
+    msg.className = 'msg';
+    const rows: [string, string, string?][] = [
+      ['Needed / month', fmtMoney(need, code()), 'hl'],
+      ['Deadline', `${num(years)} years (${months} months)`],
+      ['Target', fmtMoney(tgt, code())],
+      ['Saved so far', fmtMoney(st, code())],
+      ['Still to find', fmtMoney(Math.max(tgt - st, 0), code())],
+    ];
+    kv.innerHTML = rows.map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+    text = rows.map(([k, v]) => `${k.replace(/,/g, ';')},${v}`).join('\n');
+  }
+
+  for (const el of [target, start, monthly, rate, years, rate2]) el?.addEventListener('input', run);
+  for (const el of [mode, cur]) el?.addEventListener('change', run);
+  run();
+
+  $('g-copy')?.addEventListener('click', async () => {
+    const btn = $('g-copy')!;
+    const ok = await copyText(text || (kv?.textContent ?? ''));
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+</script>

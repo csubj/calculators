@@ -1,0 +1,93 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+---
+
+<Base title="IP-05 · IPv6 helpers" desc="IPv6 address helpers: expand, compress, prefix info, network address, and subnet ends. Runs entirely in your browser.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="IP-05" title="IPv6 helpers" sub="Expand, compress, and subnet math for IPv6 — all with exact 128-bit arithmetic.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">IPv6 address</span>
+            <input class="mono" id="v6-addr" value="2001:db8:abcd::1" spellcheck="false" />
+          </label>
+          <label class="f">
+            <span class="lname">Prefix length</span>
+            <input class="mono" id="v6-prefix" type="number" min="0" max="128" value="64" />
+          </label>
+          <p class="psub">Embedded IPv4 (like ::ffff:192.0.2.1) is not supported.</p>
+        </div>
+      </Panel>
+
+      <Panel title="Result" sub="Updated as you type.">
+        <dl class="kv" style="margin-top: 14px;" id="v6-kv"></dl>
+        <p class="msg" id="v6-msg" role="status"></p>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="v6-copy" type="button">Copy</button>
+        </div>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { parseIPv6, expandIPv6, compressIPv6, ipv6SubnetInfo } from '../../lib/net';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $in = (id: string) => document.getElementById(id) as HTMLInputElement | null;
+
+  const addr = $in('v6-addr');
+  const prefixEl = $in('v6-prefix');
+  const kv = $('v6-kv');
+  const msg = $('v6-msg');
+
+  let text = '';
+
+  function run() {
+    if (!kv || !msg || !addr || !prefixEl) return;
+    const v = parseIPv6(addr.value);
+    if (v === null) {
+      msg.textContent = 'Enter a valid IPv6 address like 2001:db8::1.';
+      msg.className = 'msg err';
+      kv.innerHTML = '';
+      text = '';
+      return;
+    }
+    const p = Number(prefixEl.value);
+    if (!Number.isInteger(p) || !(p >= 0 && p <= 128)) {
+      msg.textContent = 'Prefix must be a whole number from 0 to 128.';
+      msg.className = 'msg err';
+      kv.innerHTML = '';
+      text = '';
+      return;
+    }
+    const info = ipv6SubnetInfo(addr.value, p);
+    if (!info) return;
+    msg.textContent = '';
+    msg.className = 'msg';
+    const rows: [string, string][] = [
+      ['Compressed', compressIPv6(addr.value) ?? '—'],
+      ['Expanded', expandIPv6(addr.value) ?? '—'],
+      ['Network', `${info.network}/${p}`],
+      ['First address', info.first],
+      ['Last address', info.last],
+      ['Addresses in subnet', info.total],
+      ['Prefix', `/${p}`],
+    ];
+    kv.innerHTML = rows.map(([k, val], i) => `<dt>${k}</dt><dd class="${i === 2 ? 'hl' : ''}">${val}</dd>`).join('');
+    text = rows.map(([k, val]) => `${k},${val.includes(',') ? `"${val}"` : val}`).join('\n');
+  }
+
+  addr?.addEventListener('input', run);
+  prefixEl?.addEventListener('input', run);
+  run();
+
+  $('v6-copy')?.addEventListener('click', async () => {
+    const btn = $('v6-copy')!;
+    const { copyText } = await import('../../lib/dataio');
+    const ok = await copyText(text);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+</script>

@@ -1,0 +1,223 @@
+---
+import Base from '../../layouts/Base.astro';
+import Panel from '../../components/Panel.astro';
+import DataBar from '../../components/DataBar.astro';
+---
+
+<Base title="UT-03 · Random" desc="Random integer, random decimal, and unique picks from a list or your own CSV/JSON. Everything runs locally in the browser.">
+  <div class="shell">
+    <div class="tool-grid">
+      <Panel code="UT-03" title="Random number" sub="Integers and decimals with a clear range. Every press is a fresh draw.">
+        <div class="stack" style="margin-top: 14px;">
+          <label class="f">
+            <span class="lname">Mode</span>
+            <select id="mode">
+              <option value="int">Integer</option>
+              <option value="float">Decimal</option>
+              <option value="pick">Unique picks from list</option>
+            </select>
+          </label>
+          <div id="num-fields">
+            <div class="row">
+              <label class="f grow"><span class="lname">Min</span><input class="mono" id="r-min" type="number" step="any" value="1" /></label>
+              <label class="f grow"><span class="lname">Max</span><input class="mono" id="r-max" type="number" step="any" value="100" /></label>
+              <label class="f grow"><span class="lname">How many</span><input class="mono" id="r-count" type="number" min="1" step="1" value="5" /></label>
+              <label class="f grow" id="dec-wrap" hidden>
+                <span class="lname">Decimals</span>
+                <input class="mono" id="r-dec" type="number" min="0" max="10" step="1" value="2" />
+              </label>
+            </div>
+          </div>
+          <div id="pick-fields" hidden>
+            <label class="f">
+              <span class="lname">How many to pick</span>
+              <input class="mono" id="p-count" type="number" min="1" step="1" value="3" />
+            </label>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn" id="r-draw" type="button">Draw</button>
+          <button class="btn" id="r-copy" type="button">Copy</button>
+        </div>
+      </Panel>
+
+      <Panel title="Pool" sub="Load your own list (CSV/JSON) or paste values, one per line.">
+        <DataBar id="pool" hint="Load a CSV/JSON list — a column of names, ids, anything." />
+        <label class="f" style="margin-top: 14px;">
+          <span class="lname">Or paste, one per line</span>
+          <textarea id="pool-paste" rows="6" placeholder="one value per line"></textarea>
+        </label>
+        <dl class="kv" style="margin-top: 12px;" id="pool-kv"></dl>
+      </Panel>
+
+      <Panel class="span" title="Results" sub="The last draw, computed locally.">
+        <dl class="kv" style="margin-top: 14px;" id="r-kv"></dl>
+        <p class="empty" id="r-empty">No draw yet. Hit Draw on the left.</p>
+        <p class="msg" id="r-msg" role="status"></p>
+      </Panel>
+    </div>
+  </div>
+</Base>
+
+<script>
+  import { randInt, randFloat, pickUnique } from '../../lib/misc';
+  import { wireDataBar } from '../../lib/dataio';
+
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  const $sel = (id: string) => document.getElementById(id) as HTMLSelectElement | null;
+  const num = (id: string): number | null => {
+    const el = $(id) as HTMLInputElement | null;
+    if (!el) return null;
+    const s = el.value.trim();
+    if (s === '') return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  let pool: string[] = [];
+  let lastText = '';
+
+  const mode = $sel('mode');
+
+  function applyMode() {
+    const isPick = mode?.value === 'pick';
+    const nf = $('num-fields'); const pf = $('pick-fields');
+    const dw = $('dec-wrap');
+    if (nf) nf.hidden = isPick;
+    if (pf) pf.hidden = !isPick;
+    if (dw) dw.hidden = mode?.value !== 'float';
+  }
+  mode?.addEventListener('change', applyMode);
+
+  function refreshPoolKv(): string[] {
+    const kv = $('pool-kv');
+    const paste = ($('pool-paste') as HTMLTextAreaElement | null)?.value ?? '';
+    const pasted = paste.split('\n').map((s) => s.trim()).filter((s) => s !== '');
+    const merged = [...new Set([...pool, ...pasted])];
+    if (kv) kv.innerHTML = `<dt>Pool size</dt><dd class="${merged.length ? 'hl' : ''}">${merged.length} value${merged.length === 1 ? '' : 's'}</dd>`;
+    return merged;
+  }
+
+  function draw() {
+    const kv = $('r-kv'); const empty = $('r-empty'); const msg = $('r-msg');
+    if (!kv || !empty || !msg) return;
+    msg.textContent = ''; msg.className = 'msg';
+
+    if (mode?.value === 'pick') {
+      const merged = refreshPoolKv();
+      const count = Math.max(1, Math.floor(num('p-count') ?? 3));
+      if (merged.length === 0) {
+        kv.innerHTML = ''; empty.hidden = false;
+        msg.textContent = 'The pool is empty — load a file or paste some values first.';
+        msg.className = 'msg err';
+        lastText = '';
+        return;
+      }
+      const picks = pickUnique(merged, Math.min(count, merged.length));
+      if (!picks) {
+        kv.innerHTML = ''; empty.hidden = false;
+        msg.textContent = `Could not pick ${count} values from a pool of ${merged.length}.`;
+        msg.className = 'msg err';
+        lastText = '';
+        return;
+      }
+      empty.hidden = true;
+      kv.innerHTML = [
+        ['Picked', picks.join(', '), 'hl'],
+        ['From pool', String(merged.length)],
+        ['Requested', String(count)],
+      ].map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+      lastText = picks.join('\n');
+      return;
+    }
+
+    const min = num('r-min'); const max = num('r-max');
+    const count = Math.max(1, Math.floor(num('r-count') ?? 5));
+    if (min === null || max === null || min > max) {
+      kv.innerHTML = ''; empty.hidden = false;
+      msg.textContent = 'Set Min and Max with Min ≤ Max.';
+      msg.className = 'msg err';
+      lastText = '';
+      return;
+    }
+    let values: string[];
+    if (mode?.value === 'float') {
+      const dec = Math.min(10, Math.max(0, Math.floor(num('r-dec') ?? 2)));
+      const vals: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const v = randFloat(min, max, dec);
+        if (v === null) break;
+        vals.push(v);
+      }
+      values = vals.map((v) => String(v));
+    } else {
+      const lo = Math.ceil(min); const hi = Math.floor(max);
+      const vals: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const v = randInt(lo, hi);
+        if (v === null) break;
+        vals.push(v);
+      }
+      values = vals.map((v) => String(v));
+    }
+    if (values.length === 0) {
+      kv.innerHTML = ''; empty.hidden = false;
+      msg.textContent = 'The range is empty — check Min and Max.';
+      msg.className = 'msg err';
+      lastText = '';
+      return;
+    }
+    empty.hidden = true;
+    kv.innerHTML = [
+      ['Mode', mode?.value === 'float' ? 'Decimal' : 'Integer'],
+      ['Range', `${min} – ${max}`],
+      ['Draws', String(values.length)],
+      ['Values', values.join(', '), 'hl'],
+    ].map(([k, v, cls]) => `<dt>${k}</dt><dd class="${cls ?? ''}">${v}</dd>`).join('');
+    lastText = values.join('\n');
+  }
+
+  $('r-draw')?.addEventListener('click', draw);
+
+  const bar = document.querySelector('[data-bar="pool"]');
+  if (bar) {
+    wireDataBar(bar as HTMLElement, (res) => {
+      const m = bar.querySelector('[data-msg]');
+      if (res.objects && res.objects.length > 0) {
+        const keys = Object.keys(res.objects[0]);
+        const key = keys.find((k) => !/^(id|index|#)$/i.test(k.trim())) ?? keys[0];
+        pool = res.objects.map((o) => String(o[key] ?? '').trim()).filter((s) => s !== '');
+        if (m) { m.textContent = `Loaded ${pool.length} values from key “${key}”.`; m.className = 'msg ok'; }
+      } else if (res.rows && res.rows.length > 0) {
+        const width = res.rows[0].length;
+        if (width === 1) {
+          pool = res.rows.map((r) => String(r[0] ?? '').trim()).filter((s) => s !== '');
+        } else {
+          // multi-column: use the first column, skipping a header-like first row
+          const first = String(res.rows[0][0] ?? '').trim();
+          const headerish = /^(id|index|#|name|item|value|label|pick|title|code)$/i.test(first);
+          const body = headerish ? res.rows.slice(1) : res.rows;
+          pool = body.map((r) => String(r[0] ?? '').trim()).filter((s) => s !== '');
+        }
+        if (m) { m.textContent = `Loaded ${pool.length} values from the first column.`; m.className = 'msg ok'; }
+      } else {
+        if (m) { m.textContent = 'No rows found in the file.'; m.className = 'msg err'; }
+        return;
+      }
+      refreshPoolKv();
+    });
+  }
+
+  $('pool-paste')?.addEventListener('input', refreshPoolKv);
+
+  $('r-copy')?.addEventListener('click', async () => {
+    const btn = $('r-copy')!;
+    const { copyText } = await import('../../lib/dataio');
+    const ok = await copyText(lastText);
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => (btn.textContent = 'Copy'), 1500);
+  });
+
+  applyMode();
+  refreshPoolKv();
+</script>
