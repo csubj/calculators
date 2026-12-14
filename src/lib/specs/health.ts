@@ -348,7 +348,7 @@ export const SPECS: Spec[] = [
     job: 'Naegele’s rule: last period plus 280 days.',
     fields: [{ id: 'lmp', label: 'First day of last period', type: 'date', def: '2026-01-01' }],
     compute: (v) => {
-      const lmp = new Date((v.lmp ?? '') + 'T00:00:00');
+      const lmp = new Date((v.lmp ?? '') + 'T00:00:00Z');
       if (Number.isNaN(lmp.getTime())) return { rows: [], err: 'Pick a valid last-period date.' };
       const due = new Date(lmp.getTime() + 280 * 86400000);
       const weeks = Math.floor((Date.now() - lmp.getTime()) / (7 * 86400000));
@@ -360,7 +360,7 @@ export const SPECS: Spec[] = [
     job: 'Ovulation day and the fertile window from a 28-day cycle assumption.',
     fields: [{ id: 'lmp', label: 'First day of last period', type: 'date', def: '2026-01-01' }, { id: 'cycle', label: 'Cycle length (days)', def: 28 }],
     compute: (v) => {
-      const lmp = new Date((v.lmp ?? '') + 'T00:00:00');
+      const lmp = new Date((v.lmp ?? '') + 'T00:00:00Z');
       const c = Math.round(num(v, 'cycle'));
       if (Number.isNaN(lmp.getTime()) || !(c >= 20 && c <= 45)) return { rows: [], err: 'Valid date and a cycle length of 20–45 days.' };
       const ov = new Date(lmp.getTime() + (c - 14) * 86400000);
@@ -379,7 +379,7 @@ export const SPECS: Spec[] = [
     job: 'The likely conception date window around ovulation.',
     fields: [{ id: 'lmp', label: 'First day of last period', type: 'date', def: '2026-01-01' }, { id: 'cycle', label: 'Cycle length (days)', def: 28 }],
     compute: (v) => {
-      const lmp = new Date((v.lmp ?? '') + 'T00:00:00');
+      const lmp = new Date((v.lmp ?? '') + 'T00:00:00Z');
       const c = Math.round(num(v, 'cycle'));
       if (Number.isNaN(lmp.getTime()) || !(c >= 20 && c <= 45)) return { rows: [], err: 'Valid date and cycle 20–45 days.' };
       const ov = new Date(lmp.getTime() + (c - 14) * 86400000);
@@ -391,7 +391,7 @@ export const SPECS: Spec[] = [
     job: 'Next period and fertile window from last period and cycle length.',
     fields: [{ id: 'lmp', label: 'First day of last period', type: 'date', def: '2026-01-01' }, { id: 'cycle', label: 'Cycle length (days)', def: 28 }],
     compute: (v) => {
-      const lmp = new Date((v.lmp ?? '') + 'T00:00:00');
+      const lmp = new Date((v.lmp ?? '') + 'T00:00:00Z');
       const c = Math.round(num(v, 'cycle'));
       if (Number.isNaN(lmp.getTime()) || !(c >= 20 && c <= 45)) return { rows: [], err: 'Valid date and cycle 20–45 days.' };
       const next = new Date(lmp.getTime() + c * 86400000);
@@ -403,7 +403,7 @@ export const SPECS: Spec[] = [
     job: 'Weeks and trimester today from the last period, plus due date.',
     fields: [{ id: 'lmp', label: 'First day of last period', type: 'date', def: '2026-01-01' }],
     compute: (v) => {
-      const lmp = new Date((v.lmp ?? '') + 'T00:00:00');
+      const lmp = new Date((v.lmp ?? '') + 'T00:00:00Z');
       if (Number.isNaN(lmp.getTime())) return { rows: [], err: 'Pick a valid last-period date.' };
       const days = Math.floor((Date.now() - lmp.getTime()) / 86400000);
       if (days < 0) return { rows: [], err: 'Last period is in the future.' };

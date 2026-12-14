@@ -255,12 +255,12 @@ export const SPECS: Spec[] = [
     fields: [
       { id: 'shape', label: 'Shape', type: 'select', def: 'prism', options: [['prism', 'Rectangular prism'], ['cyl', 'Cylinder'], ['sphere', 'Sphere'], ['cone', 'Cone'], ['pyramid', 'Pyramid']] },
       { id: 'l', label: 'Length', def: 4, showIf: ['shape', 'prism'] }, { id: 'w', label: 'Width', def: 3, showIf: ['shape', 'prism'] }, { id: 'h', label: 'Height', def: 5, showIf: ['shape', 'prism'] },
-      { id: 'h', label: 'Height', def: 10, showIf: ['shape', 'cyl'] },
-      { id: 'r', label: 'Radius', def: 3, showIf: ['shape', 'cyl'] },
-      { id: 'r', label: 'Radius', def: 3, showIf: ['shape', 'sphere'] },
-      { id: 'r', label: 'Radius', def: 3, showIf: ['shape', 'cone'] },
-      { id: 'h', label: 'Height', def: 8, showIf: ['shape', 'cone'] },
-      { id: 'l', label: 'Base length', def: 6, showIf: ['shape', 'pyramid'] }, { id: 'w', label: 'Base width', def: 4, showIf: ['shape', 'pyramid'] }, { id: 'h', label: 'Height', def: 9, showIf: ['shape', 'pyramid'] },
+      { id: 'hcyl', label: 'Height', def: 10, showIf: ['shape', 'cyl'] },
+      { id: 'rcyl', label: 'Radius', def: 3, showIf: ['shape', 'cyl'] },
+      { id: 'rsph', label: 'Radius', def: 3, showIf: ['shape', 'sphere'] },
+      { id: 'rcone', label: 'Radius', def: 3, showIf: ['shape', 'cone'] },
+      { id: 'hcone', label: 'Height', def: 8, showIf: ['shape', 'cone'] },
+      { id: 'lpyr', label: 'Base length', def: 6, showIf: ['shape', 'pyramid'] }, { id: 'wpyr', label: 'Base width', def: 4, showIf: ['shape', 'pyramid'] }, { id: 'hpyr', label: 'Height', def: 9, showIf: ['shape', 'pyramid'] },
     ],
     compute: (v) => {
       const shape = v.shape ?? 'prism';
@@ -270,19 +270,19 @@ export const SPECS: Spec[] = [
         if (![l, w, h].every((x) => Number.isFinite(x) && x > 0)) return { rows: [], err: 'Length, width, and height must be positive.' };
         vol = l * w * h; surf = f(2 * (l * w + l * h + w * h));
       } else if (shape === 'cyl') {
-        const r = num(v, 'r'); const h = num(v, 'h');
+        const r = num(v, 'rcyl'); const h = num(v, 'hcyl');
         if (!(Number.isFinite(r) && r > 0 && Number.isFinite(h) && h > 0)) return { rows: [], err: 'Radius and height must be positive.' };
         vol = Math.PI * r * r * h; surf = f(2 * Math.PI * r * (r + h));
       } else if (shape === 'sphere') {
-        const r = num(v, 'r');
+        const r = num(v, 'rsph');
         if (!(Number.isFinite(r) && r > 0)) return { rows: [], err: 'Radius must be positive.' };
         vol = (4 / 3) * Math.PI * r ** 3; surf = f(4 * Math.PI * r * r);
       } else if (shape === 'cone') {
-        const r = num(v, 'r'); const h = num(v, 'h');
+        const r = num(v, 'rcone'); const h = num(v, 'hcone');
         if (!(Number.isFinite(r) && r > 0 && Number.isFinite(h) && h > 0)) return { rows: [], err: 'Radius and height must be positive.' };
         vol = (1 / 3) * Math.PI * r * r * h; surf = f(Math.PI * r * (r + Math.sqrt(r * r + h * h)));
       } else {
-        const l = num(v, 'l'); const w = num(v, 'w'); const h = num(v, 'h');
+        const l = num(v, 'lpyr'); const w = num(v, 'wpyr'); const h = num(v, 'hpyr');
         if (![l, w, h].every((x) => Number.isFinite(x) && x > 0)) return { rows: [], err: 'Base length, base width, and height must be positive.' };
         vol = (l * w * h) / 3;
       }
@@ -702,19 +702,19 @@ export const SPECS: Spec[] = [
     fields: [
       { id: 'shape', label: 'Shape', type: 'select', def: 'box', options: [['box', 'Box'], ['cyl', 'Cylinder'], ['sphere', 'Sphere']] },
       { id: 'l', label: 'Length', def: 4, showIf: ['shape', 'box'] }, { id: 'w', label: 'Width', def: 3, showIf: ['shape', 'box'] }, { id: 'h', label: 'Height', def: 5, showIf: ['shape', 'box'] },
-      { id: 'r', label: 'Radius', def: 3, showIf: ['shape', 'cyl'] },
-      { id: 'h', label: 'Height', def: 8, showIf: ['shape', 'cyl'] },
-      { id: 'r', label: 'Radius', def: 3, showIf: ['shape', 'sphere'] },
+      { id: 'rcyl', label: 'Radius', def: 3, showIf: ['shape', 'cyl'] },
+      { id: 'hcyl', label: 'Height', def: 8, showIf: ['shape', 'cyl'] },
+      { id: 'rsph', label: 'Radius', def: 3, showIf: ['shape', 'sphere'] },
     ],
     compute: (v) => {
       const shape = v.shape ?? 'box';
       if (shape === 'sphere') {
-        const r = num(v, 'r');
+        const r = num(v, 'rsph');
         if (!Number.isFinite(r) || r <= 0) return { rows: [], err: 'Radius must be positive.' };
         return { rows: [{ k: 'Surface area', v: f(4 * Math.PI * r * r), cls: 'hl' }] };
       }
       if (shape === 'cyl') {
-        const r = num(v, 'r'); const h = num(v, 'h');
+        const r = num(v, 'rcyl'); const h = num(v, 'hcyl');
         if (!Number.isFinite(r) || r <= 0 || !Number.isFinite(h) || h <= 0) return { rows: [], err: 'Radius and height must be positive.' };
         return { rows: [{ k: 'Surface area', v: f(2 * Math.PI * r * (r + h)), cls: 'hl' }] };
       }
@@ -728,8 +728,9 @@ export const SPECS: Spec[] = [
     job: 'Two known sides of a right triangle to the missing one.',
     fields: [
       { id: 'mode', label: 'Find', type: 'select', def: 'hyp', options: [['hyp', 'Hypotenuse'], ['leg', 'A leg']] },
-      { id: 'a', label: 'Leg a', def: 3, showIf: ['mode', 'hyp'] }, { id: 'b', label: 'Leg b', def: 4, showIf: ['mode', 'hyp'] },
-      { id: 'a', label: 'Known leg a', def: 3, showIf: ['mode', 'leg'] }, { id: 'c', label: 'Hypotenuse c', def: 5, showIf: ['mode', 'leg'] },
+      { id: 'a', label: 'Leg a', def: 3 },
+      { id: 'b', label: 'Leg b', def: 4, showIf: ['mode', 'hyp'] },
+      { id: 'c', label: 'Hypotenuse c', def: 5, showIf: ['mode', 'leg'] },
     ],
     compute: (v) => {
       if (v.mode === 'leg') {

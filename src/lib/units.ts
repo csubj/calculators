@@ -24,13 +24,12 @@ export function getUnitSystem(): UnitSystem {
 }
 
 export function setUnitSystem(sys: UnitSystem): void {
-  if (sys !== current) {
-    current = sys;
-    try {
-      localStorage.setItem(STORAGE_KEY, sys);
-    } catch {
-      /* non-fatal: the choice just won't persist */
-    }
+  if (sys === current) return; // nothing changed: skip the redundant persist, dataset write, and broadcast
+  current = sys;
+  try {
+    localStorage.setItem(STORAGE_KEY, sys);
+  } catch {
+    /* non-fatal: the choice just won't persist */
   }
   document.documentElement.dataset.units = sys;
   document.dispatchEvent(new CustomEvent<UnitSystem>(UNITS_EVENT, { detail: sys }));
@@ -248,6 +247,16 @@ export function rowDisplay(specId: string, key: string, value: string, sys: Unit
   const rc = ROWS[`${specId}#${key}`];
   if (!rc || !value) return null;
   const word = rc.canonLabel;
+  // Timed composite ('5:16 /km') when the row carries parse/format hooks —
+  // checked first so the seconds part is not mistaken for a standalone
+  // number-with-unit by the numeric branch below.
+  if (rc.parse && rc.format) {
+    const m = new RegExp(`^(\\d+):(\\d{1,2})\\s*${word.replace('/', '\\/')}$`).exec(value.trim());
+    if (m) {
+      const canon = rc.parse(`${m[1]}:${m[2]}`);
+      if (Number.isFinite(canon)) return `${rc.format(roundOut(rc.convert(canon)))} ${rc.impLabel}`;
+    }
+  }
   // Numeric list with an embedded canonical unit word: convert each number.
   const numRe = new RegExp(`(-?\\d+(?:\\.\\d+)?(?:\\s*[–-]\\s*-?\\d+(?:\\.\\d+)?)?)\\s*${word}`, 'g');
   if (numRe.test(value)) {
@@ -256,14 +265,6 @@ export function rowDisplay(specId: string, key: string, value: string, sys: Unit
       const conv = nums.split(/\s*[–-]\s*/).map((s) => String(roundOut(rc.convert(Number(s))))).join('–');
       return `${conv} ${rc.impLabel}`;
     });
-  }
-  // Timed composite ('5:16 /km') when the row carries parse/format hooks.
-  if (rc.parse && rc.format) {
-    const m = new RegExp(`^(\\d+):(\\d{1,2})\\s*${word.replace('/', '\\/')}$`).exec(value.trim());
-    if (m) {
-      const canon = rc.parse(`${m[1]}:${m[2]}`);
-      if (Number.isFinite(canon)) return `${rc.format(roundOut(rc.convert(canon)))} ${rc.impLabel}`;
-    }
   }
   return null;
 }

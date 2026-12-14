@@ -75,7 +75,7 @@ export function ingest(text: string, filename: string): IngestResult {
       });
       return { ok: true, objects };
     }
-    if (Array.isArray(data)) {
+    if (Array.isArray(data) && data.every((r) => Array.isArray(r))) {
       const rows = (data as unknown[][]).map((r) => r.map((v) => (v === null || v === undefined ? '' : String(v))));
       return { ok: true, rows };
     }

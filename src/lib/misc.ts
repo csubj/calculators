@@ -65,11 +65,11 @@ export function addDate(d: Date, amount: number, unit: 'days' | 'weeks' | 'month
     out.setUTCDate(Math.min(day, daysInMonth));
   } else if (unit === 'years') {
     const day = out.getUTCDate();
-    const mo = out.getUTCMonth();
     out.setUTCDate(1);
     out.setUTCFullYear(out.getUTCFullYear() + amount);
-    if (mo === 1 && day === 29 && out.getUTCMonth() === 1) out.setUTCDate(28); // Feb 29 → Feb 28 in non-leap
-    else out.setUTCDate(Math.min(day, new Date(Date.UTC(out.getUTCFullYear(), 2, 0)).getUTCDate()));
+    // clamp to the target month's length — Feb 29 → Feb 28 only when the target year is not a leap year
+    const daysInTarget = new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate();
+    out.setUTCDate(Math.min(day, daysInTarget));
   }
   return out;
 }

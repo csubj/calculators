@@ -123,27 +123,31 @@ export function cidrToRange(cidrStr: string): { start: number; end: number; pref
 
 /** Smallest single CIDR containing every address in the list (common prefix). */
 export function coveringCidr(cidrs: string[]): { cidr: string; single: boolean; error?: string } | null {
-  const parsed: number[] = [];
+  const parsed: { addr: number; prefix: number }[] = [];
   for (const c of cidrs) {
     const m = c.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
     if (!m) return null;
     const addr = parseIPv4(m[1]);
     if (addr === null) return null;
-    parsed.push(addr);
+    const prefix = Number(m[2]);
+    if (prefix > 32) return null;
+    parsed.push({ addr, prefix });
   }
   if (parsed.length === 0) return null;
-  // longest common prefix across all values
+  // smallest block containing every input: capped by the inputs' own prefixes
+  // (a lone /24 must aggregate to itself, not to a /32 of its network address)
   let p = 32;
+  for (const e of parsed) p = Math.min(p, e.prefix);
   for (let i = 1; i < parsed.length; i++) {
     let bits = 32;
-    let x = parsed[0] ^ parsed[i];
+    let x = parsed[0].addr ^ parsed[i].addr;
     while (x !== 0) {
       bits--;
       x >>>= 1;
     }
     p = Math.min(p, bits);
   }
-  const cover = (parsed[0] & maskFromPrefix(p)) >>> 0;
+  const cover = (parsed[0].addr & maskFromPrefix(p)) >>> 0;
   const single = rangeToCidrs(ipv4ToString(cover), ipv4ToString((cover | (~maskFromPrefix(p) >>> 0)) >>> 0)).cidrs.length === 1;
   return { cidr: `${ipv4ToString(cover)}/${p}`, single };
 }
