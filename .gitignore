@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .astro/
+.vitest/
 .impeccable/
 .DS_Store
 *.log.playwright-mcp/
